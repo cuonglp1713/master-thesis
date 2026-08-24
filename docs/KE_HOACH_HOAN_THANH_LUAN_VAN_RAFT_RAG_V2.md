@@ -1,50 +1,253 @@
 # Kế hoạch V2 hoàn thành luận văn: fine-tuning RAG/RAFT tiếng Việt
 
-**Phạm vi:** pháp luật, Wikipedia và y tế  
-**Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)  
-**Ngày cập nhật:** 18/08/2026  
-**Lý do có V2:** xác nhận mới rằng các checkpoint hiện tại chỉ tương ứng với kịch bản huấn luyện ban đầu; các kịch bản RAFT còn lại chưa được fine-tune  
+**Phạm vi:** pháp luật, Wikipedia và y tế
+
+**Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)
+
+**Ngày cập nhật:** 24/08/2026
+
+**Trạng thái hiện tại:** stage `Q_G_D1_D2_CoT_A` đang thực hiện; data processing và validation đã xong cho ba miền, LAW đang train full, MEDICAL/WIKI chờ train
+
+**Lý do có V2:** theo dõi lần lượt các scenario retrieval-aware từ baseline `Q_G_CoT_A`, sau đó benchmark và hoàn thành luận văn
+
 **Mục tiêu:** giữ nguyên ba checkpoint hiện có, tiếp tục huấn luyện các nhánh còn thiếu với đối chứng công bằng, sau đó benchmark và hoàn thành luận văn 50–55 trang
 
 > Tài liệu này thay thế kế hoạch V1 làm roadmap thực thi chính. Kế hoạch V1 vẫn có thể dùng như tài liệu audit benchmark, nhưng khi hai tài liệu khác nhau thì ưu tiên V2.
+
+> **Quy tắc đọc trạng thái:** Section 0 là execution ledger mới nhất và có quyền ưu tiên hơn các phương án nghiên cứu dài hạn ở các section sau. Những nhánh `C1/R1/R2/PMIX/DSF` chưa có artifact trong Section 0 vẫn chỉ là kế hoạch, không được viết như kết quả đã hoàn thành.
+
+---
+
+## 0. Execution ledger — stage `Q_G_D1_D2_CoT_A`
+
+### 0.1. Kết luận trạng thái
+
+Stage hiện tại huấn luyện mô hình theo ánh xạ:
+
+```text
+Question + Golden context + 2 hard distractors -> CoT + Answer
+```
+
+Đây là nhánh **gold-always-present**, tương ứng `P=100` trong ký hiệu RAFT-style. Stage này đã đưa hard distractors vào training nhưng **chưa** bao gồm nhánh `(1-P)%` không có golden context. Vì vậy không được gọi riêng stage này là full RAFT/PMIX.
+
+**Trạng thái tổng của stage: `IN_PROGRESS — WAITING_FOR_3_TRAINED_MODELS`.**
+
+| Domain | Dataset scenario trên Hub | Data processing | Training script | Full model |
+|---|---|---|---|---|
+| LAW | `strongpear/law_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Đang train thành công; chưa đóng stage |
+| MEDICAL | `strongpear/medical_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Chờ train |
+| WIKI | `strongpear/wiki_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Chờ train |
+
+Artifact ledger tạm thời:
+
+| Domain | W&B run | Model repo dự kiến | Selected revision/checkpoint | Status |
+|---|---|---|---|---|
+| LAW | `fjz9kvew` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64` | `TBD_AFTER_TRAINING` | Running, 22.500 optimizer steps dự kiến |
+| MEDICAL | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64` | `TBD` | Pending |
+| WIKI | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64` | `TBD` | Pending |
+
+Chỉ đổi trạng thái stage thành `COMPLETED` sau khi:
+
+- cả ba run train kết thúc;
+- ba adapter load/inference smoke test thành công;
+- adapter, tokenizer, config, W&B run và Hugging Face revision được ghi vào artifact ledger;
+- không có model nào chỉ tồn tại dưới dạng checkpoint chưa kiểm tra.
+
+### 0.2. Ba source dataset bất biến cho các scenario tiếp theo
+
+Mọi scenario LAW/MEDICAL/WIKI tiếp theo phải bắt đầu lại từ đúng source dataset của domain, không chain từ output đã materialize của scenario trước:
+
+```text
+LAW     : strongpear/law_QA_with_context_95k_samples
+MEDICAL : strongpear/medical_QA_with_context_120k_samples
+WIKI    : strongpear/wiki_QA_with_context_150k_samples
+```
+
+Quy tắc provenance:
+
+```text
+source dataset bất biến
+    -> scenario builder + scenario config + seed
+    -> scenario dataset riêng
+    -> model adapter riêng
+```
+
+Tên `95k/120k/150k` là quy ước nhận diện dataset, không phải assertion rằng số row sau clean phải đúng tuyệt đối bằng con số trong tên. Mọi báo cáo phải dùng số row thực tế trong manifest.
+
+### 0.3. Recipe data processing đã chốt cho stage hiện tại
+
+- Embedding model: `BAAI/bge-m3`.
+- Embed corpus gồm các `context` duy nhất của source dataset.
+- Với mỗi question, retrieve top-10 context gần nhất.
+- Loại golden context/record trùng với `G`.
+- Chọn hai context hợp lệ gần nhất làm `D1`, `D2`.
+- Lưu score, corpus index, retrieval rank, model, top-k và scenario ID để audit.
+- Scenario ID: `Q_G_D1_D2_CoT_A`.
+- Trước training, xáo trộn thứ tự `G/D1/D2` deterministic theo `source_row_id` và seed 17 để golden không luôn đứng đầu.
+- Không được xem hard negative là hợp lệ chỉ vì khác string; các scenario sau cần tiếp tục kiểm tra false negative/answer leakage khi mức độ rủi ro cao hơn.
+
+Full audit ba output dataset cho thấy:
+
+- đủ schema 17 trường;
+- không có null ở các trường retrieval bắt buộc;
+- `context` ghép khớp `G/D1/D2`;
+- không có `G=D1`, `G=D2` hoặc `D1=D2`;
+- rank và similarity score đúng thứ tự;
+- metadata nhất quán `BAAI/bge-m3`, top-k 10 và đúng scenario.
+
+### 0.4. Số liệu clean, token length và split đã xác nhận
+
+`MAX_LENGTH` dưới đây là độ dài **toàn bộ training sequence thực tế**, gồm instruction, context, question, CoT, answer, special tokens và EOS.
+
+| Domain | Raw scenario rows | Quality removed | Exact duplicates | Sau clean | Q1 / Median / Q3 | IQR `MAX_LENGTH` | Sau IQR | Train / Eval |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| LAW | 95.280 | 61 | 1.804 | 93.415 | 1.587 / 1.776 / 1.957 | 2.512 | 91.024 | 90.000 / 1.024 |
+| MEDICAL | 122.356 | 154 | 595 | 121.607 | 1.456 / 1.750 / 1.999 | 2.814 | 121.606 | 120.000 / 1.606 |
+| WIKI | 147.507 | 760 | 0 | 146.747 | 1.605 / 1.967 / 2.112 | 2.873 | 146.739 | 145.000 / 1.739 |
+
+Vị trí golden sau deterministic shuffle gần cân bằng:
+
+- LAW: `31.440 / 31.059 / 30.916` ở vị trí `1/2/3`;
+- MEDICAL: `40.766 / 40.531 / 40.310`;
+- WIKI: `49.009 / 48.916 / 48.822`.
+
+### 0.5. Cách chọn `MAX_LENGTH` bắt buộc cho mọi scenario mới
+
+Không copy `MAX_LENGTH` từ notebook, domain hoặc scenario cũ. Quy trình chuẩn:
+
+1. Dựng đúng prompt cuối cùng sẽ đưa vào model.
+2. Nối EOS giống preprocessing training.
+3. Tokenize **không truncation** và đếm sequence length cho toàn bộ tập đã clean.
+4. Vẽ histogram 50 bins và KDE để audit phân phối.
+5. Tính:
+
+   \[
+   IQR = Q3 - Q1
+   \]
+
+   \[
+   upper\_fence = Q3 + 1.5 \times IQR
+   \]
+
+6. Chọn `MAX_LENGTH = ceil(upper_fence)` nếu không có lý do pre-registered để override.
+7. Loại outlier dài hơn ngưỡng; lưu histogram và JSON statistics.
+8. Kiểm tra supporting evidence không bị truncation. Nếu mất evidence thì repack hoặc loại sample, không giữ im lặng.
+
+Con số 1.344 của LAW `Q_G_CoT_A` cũ chỉ là kết quả outlier analysis của prompt ngắn hơn. Nó không phải hằng số của Llama 3.1 hoặc tiếng Việt. Với `Q_G_D1_D2_CoT_A`, LAW tăng lên 2.512; MEDICAL và WIKI còn có ngưỡng khác.
+
+### 0.6. Training recipe hiện được freeze trong stage
+
+Để so sánh ba domain trong cùng stage, giữ chung phần training semantics; chỉ domain prompt, dataset, split và `MAX_LENGTH` được phép khác theo dữ liệu:
+
+| Thành phần | Giá trị hiện tại |
+|---|---|
+| Base model | `meta-llama/Llama-3.1-8B` |
+| Quantization | 4-bit NF4, double quant, compute dtype BF16 |
+| Trainer mixed precision | `fp16=True` theo script/notebook hiện tại |
+| LoRA | `r=64`, `alpha=256`, dropout `0.1`, bias none |
+| Target modules | toàn bộ `Linear4bit`, loại `lm_head` |
+| Padding training | `right` cho cả ba domain |
+| Pad token | `<|finetune_right_pad_id|>` |
+| Loss | full-sequence causal LM loss, padding labels `-100` |
+| Train/eval batch | `4 / 4` |
+| Gradient accumulation | `1` — effective batch một GPU là 4 |
+| Gradient checkpointing | bật |
+| Learning rate | `3.6e-5` |
+| Weight decay | `0.01` |
+| Optimizer | `paged_adamw_8bit` |
+| Scheduler | cosine, warmup 100 steps |
+| Epoch | 1 |
+| Eval/save/log | `200 / 200 / 10` steps |
+| Checkpoint retention | `save_total_limit=3` |
+| Model selection | best `eval_loss`, early stopping patience 50 |
+| Document/split seed | 17 |
+
+Model output dự kiến:
+
+```text
+strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64
+strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64
+strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64
+```
+
+### 0.7. Resource lesson learned từ run LAW trên H200
+
+Quan sát thực tế của LAW với `MAX_LENGTH=2512`, micro-batch 4 và gradient checkpointing:
+
+- GPU: NVIDIA H200 khoảng 140,4 GiB VRAM;
+- process training đã dùng khoảng 132 GiB, tương đương 94%;
+- GPU utilization đạt 100%, công suất quan sát khoảng 672/700 W;
+- cấu hình này gần như dùng trọn một H200, do đó **không** được suy ra rằng Llama 8B QLoRA luôn nhẹ hoặc có thể tự động tăng batch;
+- `max_memory=40960MB` khi `from_pretrained` chỉ hướng dẫn placement của model weights, không phải hard cap cho activation/gradient/optimizer trong training.
+
+Mốc 132 GiB/94% mới là ảnh chụp trong run, chưa phải final peak đã đo sau khi run kết thúc. Không có optimizer step hay phần trăm epoch cố định nào bảo đảm “đã an toàn OOM”, vì batch dài nhất có thể xuất hiện muộn; tiêu chuẩn an toàn thực tế là worst-case GPU pilot và peak-memory telemetry của toàn run.
+
+Nguyên nhân khác biệt lớn so với run `Q_G_CoT_A` cũ trên A100 80 GiB là sequence budget:
+
+```text
+Q_G_CoT_A LAW cũ           : max 1.344 token
+Q_G_D1_D2_CoT_A LAW hiện tại: max 2.512 token
+```
+
+Với batch 4, số token tối đa mỗi micro-batch tăng từ 5.376 lên 10.048. Activation phụ thuộc mạnh vào batch length và attention backend; dataset có nhiều row hơn chủ yếu làm tăng thời gian train, không trực tiếp quyết định VRAM mỗi step.
+
+`DataCollatorForLanguageModeling` dynamic-pad theo sample dài nhất trong batch. VRAM tensor vì vậy thay đổi theo batch, nhưng CUDA caching allocator thường giữ mức reserved tại high-water mark nên `nvidia-smi/nvitop` có thể đứng ở mức cao sau khi đã gặp batch dài.
+
+### 0.8. Quy tắc điều chỉnh GPU cho scenario/domain tiếp theo
+
+Trước mỗi full run mới:
+
+1. Hoàn thành full token-length analysis và chốt `MAX_LENGTH` riêng cho domain/scenario.
+2. Chạy smoke qua đúng luồng `DataFrame -> DatasetDict(train/test) -> tokenize -> collator`.
+3. Chạy GPU pilot bằng batch chứa sample dài nhất hoặc worst-case length; không chỉ test vài row đầu.
+4. Log tối thiểu:
+
+   ```text
+   model.config._attn_implementation
+   model.get_memory_footprint()
+   torch.cuda.memory_allocated()
+   torch.cuda.memory_reserved()
+   torch.cuda.max_memory_allocated()
+   torch.cuda.max_memory_reserved()
+   ```
+
+5. Giữ SDPA/Flash-compatible attention nếu environment hỗ trợ và xác minh bằng log, không giả định.
+6. Không tắt gradient checkpointing hoặc tăng batch chỉ dựa trên tổng VRAM danh nghĩa.
+7. Nếu OOM, ưu tiên giảm micro-batch nhưng giữ effective batch để hạn chế confound:
+
+   ```text
+   batch 4, grad_acc 1 -> batch 2, grad_acc 2 -> batch 1, grad_acc 4
+   ```
+
+8. Nếu đổi effective batch, LR, precision, attention backend hoặc sampler, ghi rõ vào manifest và áp dụng nhất quán cho các arm cần so sánh.
+9. Không ép cùng một `MAX_LENGTH` cho ba domain nếu phân phối prompt khác nhau. Fairness đến từ cùng quy tắc chọn ngưỡng và cùng training semantics, không phải từ một con số token tùy ý.
+10. Báo cả examples, input tokens, optimizer steps, GPU-hours và peak VRAM; row count hoặc epoch đơn lẻ không đủ mô tả compute.
+
+### 0.9. Engineering lessons đã đưa vào common script
+
+- Không giữ toàn bộ cột prompt `instruct` trong Pandas; dựng prompt theo batch 256 để giảm RAM.
+- Bỏ G/D1/D2 thành phần sau khi đã ghép context và không còn cần cho training.
+- Tokenize dataset trước khi load model 8B; giải phóng raw dataset/DataFrame trước bước tiếp theo.
+- `DatasetDict.column_names` là mapping theo split; phải tokenize từng split và truyền đúng `split_dataset.column_names` vào `remove_columns`.
+- `--validate-only` phải đi qua đúng `split_dataset()` và tokenize cả train/test; test một `Dataset` đơn là chưa đủ coverage.
+- Sau tối ưu, full CPU validation quan sát peak RSS khoảng 5,7 GiB cho LAW và 9,0 GiB cho WIKI.
+- Validate-only không thay thế GPU pilot: nó kiểm tra schema/token/collator/config, không chứng minh model 8B sẽ fit VRAM.
 
 ---
 
 ## 1. Điều chỉnh quan trọng sau thông tin mới
 
-### 1.1. Chưa thể gọi kịch bản hiện tại là “top-3 golden chunks”
+### 1.1. Baseline ban đầu đã được xác nhận là `Q_G_CoT_A`
 
-Ba notebook huấn luyện hiện có chỉ đọc một cột `context` đã được tạo từ trước rồi ghép trực tiếp vào prompt:
+Ba model baseline ban đầu của LAW/MEDICAL/WIKI đã được xác nhận dùng:
 
 ```text
-Ngữ cảnh: {data.context}
-Câu hỏi: {data.question}
-Suy luận: {data.CoT}
-Câu trả lời: {data.answer}
+Question + Golden context -> CoT + Answer
 ```
 
-Trong notebook không có:
+Không gọi baseline này là “top-3 golden chunks”. `qa_len == 3` trong notebook là ba trường được parse `question/CoT/answer`, không phải ba chunks. Tên scenario chuẩn từ đây là `Q_G_CoT_A` hoặc `L0-QG`.
 
-- code truy xuất top-3;
-- danh sách `chunk_ids`;
-- ranh giới giữa các chunk;
-- nhãn chunk nào là golden/chunk nào là distractor;
-- score/rank của retriever;
-- logic loại golden document theo tỷ lệ `P`.
-
-Việc notebook lọc `qa_len == 3` chỉ có nghĩa dữ liệu sinh được parse thành ba thành phần `question, CoT, answer`; nó **không có nghĩa là ba chunk**.
-
-Trong paper RAFT, “top-3” xuất hiện ở thí nghiệm kiểm tra độ bền với số tài liệu lúc inference. Nó khác với:
-
-- số golden documents `D*`;
-- số distractors lúc training;
-- tỷ lệ `P%` mẫu có golden document.
-
-Vì vậy, trước khi tìm lại được code/data-generation provenance, tên trung lập cho checkpoint hiện tại là:
-
-> **`LEGACY_POS`: QLoRA được huấn luyện bằng một trường positive/golden-context đã ghép sẵn, chưa xác minh số chunk.**
-
-Nếu Phase 1 chứng minh mỗi `context` đúng là ba golden chunks, ta đổi nhãn thành `3G+0D`. Nếu không chứng minh được, luận văn phải giữ tên `LEGACY_POS`; không suy đoán từ độ dài hay số đoạn xuống dòng.
+Stage kế tiếp đã materialize rõ ràng ba documents `G/D1/D2`, kèm retrieval metadata, nên tên chuẩn là `Q_G_D1_D2_CoT_A`.
 
 ### 1.2. Những gì đã làm vẫn được giữ nguyên
 
@@ -56,18 +259,20 @@ Không xóa hoặc thay thế:
 - notebook, W&B run và Hugging Face revision;
 - CoT/answer và các quote marker hiện có.
 
-Ba adapter hiện tại trở thành **parent checkpoint và baseline L0**. Các adapter mới sẽ branch từ cùng parent để tránh phải huấn luyện lại toàn bộ 90k–150k mẫu từ đầu.
+Ba adapter `Q_G_CoT_A` hiện tại được giữ làm baseline L0. Stage `Q_G_D1_D2_CoT_A` hiện train các adapter scenario riêng từ cùng Llama 3.1 8B base và cùng QLoRA recipe để so sánh công bằng; không load chồng LoRA baseline rồi gắn thêm LoRA mới.
+
+Các phương án continuation từ L0 ở phần sau vẫn có thể dùng như optional experiment nếu ngân sách yêu cầu, nhưng không được mô tả là cách đã dùng cho stage hiện tại.
 
 ### 1.3. Critical path mới
 
-Kế hoạch cũ đặt fine-tuning ngoài critical path. Với thông tin mới, critical path phải đổi thành:
+Critical path thực tế hiện tại:
 
-1. truy vết chính xác kịch bản `LEGACY_POS`;
-2. reserve test documents trước khi tạo dữ liệu continuation;
-3. tạo các view huấn luyện có distractor/no-gold;
-4. branch từ checkpoint hiện tại để huấn luyện matched control và RAFT continuation;
-5. chỉ sau đó mới chạy benchmark headline;
-6. các thí nghiệm top-k, gold-position và missing-gold lúc inference vẫn không cần tạo checkpoint riêng.
+1. hoàn thành và smoke-test ba model `Q_G_D1_D2_CoT_A`;
+2. đóng artifact ledger của stage;
+3. xây scenario tiếp theo từ lại ba source dataset bất biến;
+4. hoàn thành các nhánh no-gold/mixture cần thiết để tiến gần full RAFT;
+5. tạo test set và benchmark headline;
+6. top-k, gold-position và missing-gold lúc inference vẫn không cần checkpoint riêng.
 
 ---
 
@@ -89,14 +294,14 @@ Paper cũng nhấn mạnh rationale có trích dẫn trực tiếp bằng chứn
 
 | Thành phần | Hiện có | Trạng thái | Việc cần làm |
 |---|---|---|---|
-| Q + context + CoT + answer | Có ở cả ba miền | Đã huấn luyện | Giữ làm `LEGACY_POS` |
-| Số/ranh giới golden chunks | Không có metadata trong notebook | Chưa xác minh | Khôi phục upstream builder/corpus mapping |
-| Golden + distractors | Chưa thấy | Chưa huấn luyện | Tạo `RAFT-P100` và `RAFT-PMIX` |
+| `Q + G -> CoT + answer` | Có adapter ở cả ba miền | Đã huấn luyện | Giữ làm `L0-QG` baseline |
+| Golden + 2 hard distractors | Ba dataset scenario đã có | LAW đang train; MEDICAL/WIKI chờ | Hoàn tất đủ ba adapter `Q_G_D1_D2_CoT_A` |
+| Retrieval provenance G/D1/D2 | Có model, score, rank, corpus index, top-k | Đã full audit stage hiện tại | Giữ manifest/revision; tiếp tục false-negative audit ở scenario mới |
 | Distractor-only nhưng target vẫn là answer | Chưa thấy | Chưa huấn luyện | Tạo theo tỷ lệ `(1-P)` |
 | DSF, Q → A không context | Chưa thấy | Chưa huấn luyện | Baseline nên có, ít nhất ở một miền |
 | CoT có direct quote | Có trong nhiều sample | Chất lượng chưa audit | Kiểm tra quote thật sự nằm trong gold context |
 | CoT vs no-CoT training | Chưa có đối chứng | Chưa thể kết luận | Chỉ làm nếu còn ngân sách |
-| Số distractor lúc train | Chưa có đối chứng | Chưa thể kết luận | Tối thiểu đối chiếu 0D và hard-D |
+| Số distractor lúc train | Đã có arm `0D` và đang làm `2H` | Chưa benchmark | So `L0-QG` với `Q_G_D1_D2_CoT_A`; chưa kết luận nhân quả trước matched eval |
 | Top-k lúc inference | Chưa benchmark thật | Không cần fine-tune riêng | Chạy k = 1, 3, 5, 10 trên cùng model |
 | Gold-position/noise/missing-gold | Chưa benchmark | Không cần fine-tune riêng | Stress test sau core benchmark |
 
@@ -135,18 +340,18 @@ Tên an toàn hơn nếu không hoàn thành đủ `P`/distractor branches:
 
 > **Nghiên cứu retrieval-aware fine-tuning cho RAG tiếng Việt trên các miền pháp luật, bách khoa và y tế**
 
-Chỉ dùng cụm “tái lập RAFT” nếu có ít nhất một thí nghiệm từ exact base với RAFT và DSF được match budget. Nếu chỉ continuation từ adapter cũ, dùng “RAFT-style continuation” hoặc “theo hướng RAFT”.
+Chỉ dùng cụm “tái lập RAFT” nếu có ít nhất một thí nghiệm từ exact base với đủ gold/distractor mixture và DSF được match budget. Khi mới có arm P=100 với hai hard distractors, dùng “RAFT-style” hoặc “theo hướng RAFT”.
 
-### 3.2. Claim chính có thể bảo vệ mà vẫn tận dụng checkpoint cũ
+### 3.2. Claim chính theo execution hiện tại
 
-> Bắt đầu từ cùng một adapter QLoRA đã học trên positive context, việc tiếp tục huấn luyện bằng dữ liệu có hard distractors và một tỷ lệ không chứa golden evidence có cải thiện khả năng sử dụng retrieved context và độ bền trước imperfect retrieval so với một nhánh continuation control có cùng dữ liệu câu hỏi, target và số update hay không?
+> Khi giữ cùng Llama 3.1 8B base, QLoRA architecture, target format và training semantics, việc thêm hai hard in-domain distractors vào prompt có cải thiện khả năng chọn đúng evidence và trả lời dưới imperfect retrieval so với baseline chỉ có golden context hay không?
 
-Claim này không yêu cầu phủ nhận giá trị công việc cũ. Adapter hiện tại chính là điểm xuất phát chung của thí nghiệm.
+Ba adapter `Q_G_CoT_A` cũ vẫn là baseline có giá trị. Ba adapter `Q_G_D1_D2_CoT_A` là scenario family độc lập từ cùng base; chênh lệch prompt length/compute phải được báo như một phần thiết kế, không được che giấu.
 
 ### 3.3. Research questions
 
-- **RQ1 — Legacy checkpoint:** `LEGACY_POS` thực sự được xây từ bao nhiêu chunk, có bao nhiêu evidence và có distractor hay không?
-- **RQ2 — Distractor training:** `RAFT-P100` có cải thiện so với positive-only matched continuation khi cùng parent checkpoint và cùng update budget không?
+- **RQ1 — Baseline:** `Q_G_CoT_A` đạt chất lượng nào với oracle/retrieved/noisy context trên ba domain?
+- **RQ2 — Distractor training:** `Q_G_D1_D2_CoT_A` (P=100) có cải thiện so với `Q_G_CoT_A` khi cùng base và QLoRA recipe không?
 - **RQ3 — Golden-mixture:** `RAFT-PMIX` có cải thiện độ bền khi gold bị thiếu so với `RAFT-P100` không?
 - **RQ4 — End-to-end:** các thay đổi ở generator còn tạo lợi ích khi context đến từ retriever thực thay vì oracle hay không?
 - **RQ5 — Multi-domain:** tác động có nhất quán trên luật, Wiki và y tế không?
@@ -177,11 +382,21 @@ Claim này không yêu cầu phủ nhận giá trị công việc cũ. Adapter h
 
 ### 4.2. Các checkpoint
 
+Hai checkpoint family đã/đang được triển khai thực tế là các adapter độc lập từ cùng exact base:
+
+| ID thực thi | Khởi tạo | Input training | Target | Trạng thái |
+|---|---|---|---|---|
+| `L0-QG` | Exact Llama 3.1 8B base | `Q + G` | CoT + answer | Ba domain đã có |
+| `S1-QG2H` | Cùng exact Llama 3.1 8B base | `Q + G + D1 + D2`, P=100 | CoT + answer | Data đủ ba domain; LAW đang train |
+
+Bảng dưới là ma trận **nghiên cứu tiếp theo/optional continuation**. Chỉ coi một row là artifact thực khi đã được ghi ở Section 0:
+
 | ID | Khởi tạo | Input training | Target | Vai trò | Mức ưu tiên |
 |---|---|---|---|---|---|
-| `L0-LEGACY` | Exact base → adapter hiện có | `Q + legacy_context` | CoT + answer | Artifact đã có | Đã hoàn thành |
+| `L0-QG` | Exact base → adapter hiện có | `Q + G` | CoT + answer | Baseline đã có | Đã hoàn thành |
 | `C1-GOLD` | Branch từ `L0` | `Q + G`, P=100, 0 distractor | Evidence rationale + answer | Matched continuation control | Bắt buộc |
-| `R1-P100-H` | Branch từ `L0` | `Q + G + H`, P=100 | Evidence rationale + answer | Tách tác dụng distractor | Khuyến nghị mạnh |
+| `S1-QG2H` | Exact base, current execution | `Q + G + 2H`, P=100 | CoT + answer | Hard-distractor arm hiện tại | Đang thực hiện |
+| `R1-P100-H` | Branch từ `L0` nếu làm continuation study | `Q + G + H`, P=100 | Evidence rationale + answer | Optional matched continuation | Tùy ngân sách |
 | `R2-PMIX-H` | Branch từ `L0` | P%: `Q+G+H`; (1-P)%: `Q+H` | Answer/rationale hợp lệ | Hệ thống RAFT-continuation chính | Bắt buộc |
 | `DSF` | Exact base | `Q` | Cùng answer style, không quote context | Baseline paper RAFT | Khuyến nghị, ít nhất luật |
 | `R2-noCoT` | Cùng parent như R2 | Như R2 | Direct answer | CoT ablation | Tùy chọn |
@@ -219,7 +434,7 @@ Chỉ huấn luyện một `R2-PMIX-H` cho mỗi domain và so với L0. Đây l
 - giữ tổng document slots/context length tương đương;
 - không gọi chênh lệch R2–L0 là tác động nhân quả sạch, vì R2 nhận thêm updates và context builder đã thay đổi.
 
-Claim hợp lệ ở Mức 0 là “RAFT-style model mới đạt kết quả X so với legacy checkpoint”; không được nói riêng distractor hay no-gold là nguyên nhân. Mức này chỉ nên dùng khi deadline/GPU không cho phép sáu continuation runs.
+Claim hợp lệ ở Mức 0 là “RAFT-style model mới đạt kết quả X so với baseline checkpoint”; không được nói riêng distractor hay no-gold là nguyên nhân. Mức này chỉ nên dùng khi deadline/GPU không cho phép sáu continuation runs.
 
 #### Mức A — Minimum defensible, sáu adapter mới
 
@@ -291,9 +506,9 @@ Nếu tài nguyên/context budget cho phép, cấu hình chính nên là:
 
 Lý do: paper chính thường dùng một golden document cùng bốn distractors. Tuy nhiên, cấu hình cuối phải qua dev feasibility vì context hiện tại có thể dài tới khoảng 1.024 token mỗi chunk.
 
-### 5.3. Nếu hệ thống thực tế bị giới hạn top-3
+### 5.3. Nếu deployment thực tế bị giới hạn top-3
 
-Nếu Phase 1 xác nhận deployment và dữ liệu cũ thật sự thiết kế quanh top-3:
+Nếu deployment/evaluation protocol thực tế được chốt quanh top-3:
 
 - dùng `K_train = 3` cho main deployment-matched arm;
 - với câu có một gold: `1G + 2H`;
@@ -305,15 +520,17 @@ Không được cắt bỏ required evidence chỉ để ép đủ số distract
 
 ### 5.4. Context budget
 
-Không tiếp tục dùng máy móc max length 1.280/1.344 cho dữ liệu nhiều document. Đề xuất:
+Không tiếp tục dùng máy móc max length 1.280/1.344 cho dữ liệu nhiều document. Quyết định sau stage `Q_G_D1_D2_CoT_A`:
 
-- pilot ở 2.048 và 4.096 tokens;
-- chọn một fixed input budget phù hợp GPU;
+- đo trên prompt đầy đủ và chọn bằng IQR như Section 0.5;
+- LAW/MEDICAL/WIKI có thể có `MAX_LENGTH` khác nhau vì phân phối dữ liệu khác nhau;
+- chạy worst-case GPU pilot trước full run, không suy ra khả năng fit chỉ từ model size;
+- nếu cần giảm micro-batch, bù gradient accumulation để giữ effective batch;
 - structural chunks khoảng 384–512 tokens khi có thể;
 - token-aware packing;
 - document separator và stable ID `[D1]...[Dk]`;
 - lưu `effective_k`, token mỗi document và truncation flag;
-- cùng một budget cho các model trong benchmark.
+- tại **evaluation**, cùng một domain/contrast phải nhận cùng retrieved context và context budget; training budget có thể khác giữa scenario nhưng phải được chọn bằng cùng protocol và báo rõ.
 
 Nếu sample bị truncate mất supporting span thì phải loại hoặc repack, không giữ như một training example hợp lệ.
 
@@ -348,7 +565,7 @@ quality_flags
 
 Không tạo ba dataset độc lập bằng các thao tác ngẫu nhiên khó truy vết. Từ canonical row, builder sinh các view `C1`, `R1`, `R2`, `DSF` bằng config và seed cố định.
 
-### 6.2. Truy vết legacy context
+### 6.2. Truy vết baseline golden context
 
 Với mỗi mẫu được audit:
 
@@ -428,6 +645,12 @@ Quy tắc target:
 
 ## 7. Protocol continuation QLoRA
 
+### 7.0. Phân biệt current from-base protocol và optional continuation
+
+Stage `Q_G_D1_D2_CoT_A` hiện tại **không** phải continuation từ adapter `Q_G_CoT_A`. Nó tạo adapter LoRA r64 mới từ cùng Llama 3.1 8B base, giữ training recipe gần notebook cũ và chỉ thay scenario dataset/prompt length. Đây là protocol phải dùng khi benchmark trực tiếp hai scenario hiện tại.
+
+Các mục 7.1–7.6 mô tả một optional continuation study cho các nhánh `C1/R1/R2`. Không tự động áp dụng chúng vào artifact hiện tại và không gắn nhãn model hiện tại là continuation.
+
 ### 7.1. Parent checkpoint
 
 Cho từng domain:
@@ -499,14 +722,13 @@ Số cuối phải quyết định sau khi đo throughput và learning curve. Kh
 
 ### 7.6. Development-domain policy
 
-Khuyến nghị dùng pháp luật làm development domain vì report và artifact audit hiện tập trung nhiều nhất ở luật. Tuy nhiên:
+Khuyến nghị dùng pháp luật làm development domain vì report, artifact audit và full run đầu tiên hiện tập trung nhiều nhất ở luật. Tuy nhiên:
 
 - mọi prompt/hyperparameter được chọn trên law dev;
 - sau đó freeze và chuyển nguyên config sang Wiki/y tế;
 - không retune từng domain trên final test;
-- báo rõ law là development domain để tránh tạo cảm giác ba replication độc lập hoàn toàn.
-
-Nếu nguồn luật chưa khôi phục được nhưng Wiki corpus sẵn sàng trước, dùng Wiki làm engineering domain và freeze protocol trước khi chạy luật/y tế.
+- báo rõ law là development domain để tránh tạo cảm giác ba replication độc lập hoàn toàn;
+- không dùng việc MEDICAL/WIKI có phân phối token khác LAW để retune tùy ý: chỉ điều chỉnh `MAX_LENGTH` và micro-batch theo protocol tài nguyên đã chốt ở Section 0.5–0.8.
 
 ---
 
@@ -528,8 +750,10 @@ Mục tiêu 500 câu/domain; tối thiểu 300 câu/domain nếu annotation hạ
 |---|---|---|---|
 | `B0` | Exact base | None | Base closed-book |
 | `B1` | Exact base | Retrieved | Base + RAG |
-| `L0-O` | Legacy adapter | Oracle gold | Legacy reader |
-| `L0-R` | Legacy adapter | Retrieved | Hệ thống trước continuation |
+| `L0-O` | Baseline `Q_G_CoT_A` adapter | Oracle gold | Baseline reader ceiling |
+| `L0-R` | Baseline `Q_G_CoT_A` adapter | Retrieved | Hệ thống baseline |
+| `S1-O` | Current `Q_G_D1_D2_CoT_A` adapter | Oracle `G + D1 + D2` | Current-stage ceiling |
+| `S1-R` | Current `Q_G_D1_D2_CoT_A` adapter | Retrieved `1G + 2H` khi retriever hit gold | Current-stage system |
 | `C1-O` | C1-GOLD | Oracle gold | Matched control reader |
 | `C1-R` | C1-GOLD | Retrieved | Primary control |
 | `R1-R` | R1-P100-H | Retrieved | Distractor-trained reader |
@@ -537,9 +761,13 @@ Mục tiêu 500 câu/domain; tối thiểu 300 câu/domain nếu annotation hạ
 | `R2-R` | R2-PMIX-H | Retrieved | Hệ thống đề xuất chính |
 | `DSF-R` | DSF | Retrieved | Paper-style baseline nếu có |
 
-**Primary contrast:** `R2-R` so với `C1-R`.  
-**Component contrasts:** `R1-R` so với `C1-R`; `R2-R` so với `R1-R`.  
-**Practical improvement:** `R2-R` so với `L0-R`, nhưng ghi rõ extra-training confound.
+**Đối chiếu của stage hiện tại:** `S1-R` so với `L0-R`; cùng base và training recipe nhưng khác prompt/context length, nên phải báo compute và token budget của từng arm.
+
+**Primary contrast của full PMIX về sau:** `R2-R` so với `C1-R`.
+
+**Component contrasts tùy chọn:** `R1-R` so với `C1-R`; `R2-R` so với `R1-R`.
+
+**Practical improvement cuối cùng:** `R2-R` so với `L0-R`, nhưng ghi rõ extra-training confound.
 
 Một checkpoint DSF được đánh giá cả `DSF closed-book` và `DSF + cùng retrieved context`; không cần huấn luyện hai DSF adapters riêng.
 
@@ -649,6 +877,22 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 
 ## 10. Các phase thực thi mới
 
+### Checkpoint thực thi ngày 24/08/2026
+
+| Work package | Status | Ghi chú |
+|---|---|---|
+| Xác nhận baseline `Q_G_CoT_A` | `DONE` | Q + golden context -> CoT + answer |
+| Chốt ba source dataset | `DONE` | Dùng lại cho mọi scenario tiếp theo |
+| Build `Q_G_D1_D2_CoT_A` | `DONE` | Ba dataset Hub đã materialize |
+| Full schema/retrieval/token validation | `DONE` | Ba domain pass |
+| Train LAW `Q_G_D1_D2_CoT_A` | `RUNNING` | Run full đang hoạt động trên H200 |
+| Train MEDICAL | `PENDING` | Chờ LAW/compute slot |
+| Train WIKI | `PENDING` | Chờ LAW/compute slot |
+| Close stage và ghi model revisions | `PENDING` | Chỉ làm sau khi đủ ba model |
+| Scenario no-gold/PMIX tiếp theo | `NOT_STARTED` | Xây lại từ ba source dataset, không từ output S1 |
+
+Các phase phía dưới vẫn là roadmap luận văn rộng hơn. Status trong bảng trên là nguồn sự thật cho công việc đã chạy.
+
 ### Phase 0 — Security và đóng băng artifact
 
 **Thời lượng:** 0,5–1 ngày.  
@@ -663,24 +907,20 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 
 **Exit:** token cũ hết hiệu lực; L0 có exact revision/checksum và load được.
 
-### Phase 1 — Forensic audit “top-3/golden context”
+### Phase 1 — Baseline/context provenance audit
 
 **Thời lượng:** 3–5 ngày.  
+**Scenario-label status:** đã xác nhận baseline là `Q_G_CoT_A`; không còn gate `LEGACY_POS`/top-3.
 **Công việc:**
 
 - tìm notebook/script upstream đã tạo ba dataset `*_QA_with_context_*`;
 - tìm corpus/index và mapping context → chunk;
 - audit 200 samples/domain;
-- đo số segment, số gold, số distractor, quote coverage;
-- xác định “top-3” là training retrieval, inference retrieval hay chỉ là nhớ nhầm;
+- đo evidence coverage, quote coverage, duplicates và provenance;
+- xác nhận golden context thực sự hỗ trợ target và không leakage;
 - sửa bug/schema và ghi `legacy_context_audit.csv`.
 
-**Decision gate:**
-
-- chứng minh được ba golden chunks → đổi L0 thành `3G+0D`;
-- chứng minh được một gold context → `1G+0D`;
-- phát hiện mixture → ghi phân phối chính xác;
-- không khôi phục được → giữ `LEGACY_POS-OPAQUE`, không claim số chunk.
+**Exit:** baseline tiếp tục mang nhãn `Q_G_CoT_A`; provenance/evidence audit đủ để mô tả nguồn dữ liệu và leakage limitation trong luận văn.
 
 ### Phase 2 — Chốt protocol, corpus và reserved split
 
@@ -701,7 +941,7 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 **Thời lượng:** 2–3 ngày trên dev/pilot, không dùng sealed test.  
 **Công việc:**
 
-- chạy exact base và L0 với no-context, legacy/oracle context và retrieved top-3;
+- chạy exact base và L0 với no-context, golden/oracle context và retrieved top-k;
 - chạy L0 với one-gold + hard distractors và no-gold;
 - kiểm tra parser, quote/citation, oracle correctness và unsupported-answer rate;
 - xác nhận adapter thực sự được apply và retrieved cache hợp lệ.
@@ -811,7 +1051,7 @@ Trên một domain đại diện, train từ exact base với cùng qids/token b
 | Tuần | Thực nghiệm | Viết luận văn song song |
 |---|---|---|
 | 0 | Security, artifact freeze | Xóa/đánh dấu kết quả chưa chạy |
-| 1 | Audit top-3/context provenance | Chương 1, skeleton toàn luận văn |
+| 1 | Audit baseline/context provenance | Chương 1, skeleton toàn luận văn |
 | 2 | Corpus/qrels/reserved split | RAFT/QLoRA/RAG background |
 | 3 | Canonical data + negative mining | Related work và research gap |
 | 4 | Scenario builder + smoke | Chương dữ liệu/phương pháp |
@@ -852,16 +1092,16 @@ Số trang không tính bìa, mục lục, references và appendix.
 
 - Ba corpus/dataset/checkpoint.
 - Cấu hình L0 QLoRA.
-- Kết quả audit legacy context/top-3.
+- Kết quả audit golden-context baseline và provenance.
 - Dữ liệu synthetic, duplicates, leakage và provenance.
-- Tại sao L0 là parent checkpoint chứ chưa phải full RAFT.
+- Tại sao `Q_G_CoT_A` là baseline và `Q_G_D1_D2_CoT_A` mới chỉ là arm P=100, chưa phải full RAFT.
 
-### Chương 4 — Phương pháp continuation RAFT, 9–10 trang
+### Chương 4 — Phương pháp RAFT-style và các training scenario, 9–10 trang
 
 - Canonical schema và hard-negative mining.
-- C1/R1/R2/DSF matrix.
+- Baseline `Q_G_CoT_A`, stage `Q_G_D1_D2_CoT_A` và optional C1/R1/R2/DSF matrix.
 - P/K/context budget.
-- Completion-only loss và branch fairness.
+- Full-sequence loss của stage hiện tại; completion-only chỉ là optional matched-control protocol.
 - Test construction, metrics, statistical protocol.
 
 ### Chương 5 — Kết quả, 14–16 trang
@@ -892,7 +1132,7 @@ Số trang không tính bìa, mục lục, references và appendix.
 ### Figures/tables bắt buộc
 
 1. RAFT gốc và pipeline continuation của đề tài.
-2. Forensic result về legacy context.
+2. Audit result về baseline golden context và provenance.
 3. Canonical dataset/scenario builder.
 4. C1/R1/R2 causal contrast diagram.
 5. Corpus/train/dev/test statistics.
@@ -910,6 +1150,23 @@ Số trang không tính bìa, mục lục, references và appendix.
 ---
 
 ## 13. Repo/output cần xây
+
+Artifact code đã có cho stage hiện tại:
+
+```text
+src/scripts/
+  data_processing_law_q_g_d1_d2_cot_a.py
+  data_processing_medical_q_g_d1_d2_cot_a.py
+  data_processing_wiki_q_g_d1_d2_cot_a.py
+  training_q_g_d1_d2_cot_a_common.py
+  training_law_q_g_d1_d2_cot_a.py
+  training_medical_q_g_d1_d2_cot_a.py
+  training_wiki_q_g_d1_d2_cot_a.py
+```
+
+Common training script là nguồn config chính cho cả ba domain. Domain files chỉ khai báo dataset, train size và instruction intro. Khi sửa bug/config dùng chung phải cập nhật common file và rerun `--validate-only` cho cả `DatasetDict(train/test)`, không tạo ba bản copy logic bị drift.
+
+Repo structure dưới đây là target dài hạn cho benchmark và luận văn:
 
 ```text
 configs/
@@ -971,12 +1228,16 @@ selected_checkpoint, dev_metrics
 
 | Rủi ro | Mức | Xử lý |
 |---|---|---|
-| Nhớ nhầm top-3 thành ba golden chunks | Rất cao | Forensic gate; dùng `LEGACY_POS` tới khi có bằng chứng |
+| Gọi nhầm `qa_len == 3` là ba golden chunks | Đã xử lý | Dùng nhãn chuẩn `Q_G_CoT_A`; lưu quyết định trong Section 0 |
 | Không tìm thấy upstream builder/corpus mapping | Rất cao | Audit/match corpus; chỉ dùng phần verified; ghi limitation |
 | So R2 với L0 bị extra-training confound | Rất cao | Bắt buộc C1 matched continuation |
 | Hard negative thực ra chứa answer | Rất cao | Qrels/exact/semantic filter + manual audit |
 | No-gold RAFT làm model hallucinate | Cao | Document-disjoint/no-answer benchmark; tách ABSTAIN scenario |
 | Context nhiều docs bị truncate mất gold | Rất cao | Token-aware packing và supporting-span assertion |
+| Copy `MAX_LENGTH` từ scenario/domain cũ | Rất cao | Full prompt token histogram + IQR riêng cho từng dataset |
+| QLoRA 8B vẫn OOM vì prompt dài | Rất cao | Worst-case GPU pilot; giữ checkpointing; giảm micro-batch và bù grad accumulation |
+| `max_memory` bị hiểu nhầm là training VRAM cap | Cao | Ghi rõ chỉ là weight-placement hint; log allocated/reserved/peak thực tế |
+| Validate một `Dataset` nhưng train dùng `DatasetDict` | Cao | Validate đúng split path và tokenize riêng train/test |
 | Chín/mười run vượt GPU budget | Cao | Mức A trước; pilot/gate; scale bằng token budget |
 | Completion-only loss khác L0 | Trung bình | Áp dụng giống nhau C1/R1/R2; không causal-compare R2 với L0 |
 | P=80 không phù hợp tiếng Việt | Trung bình | Gọi replication default; R1=P100 control; optional P sweep |
@@ -1045,9 +1306,26 @@ selected_checkpoint, dev_metrics
 
 ## 16. Definition of Done
 
+### 16.1. DoD riêng cho stage `Q_G_D1_D2_CoT_A`
+
+- [x] Chốt ba source dataset bất biến.
+- [x] Materialize ba dataset `*_q_g_d1_d2_cot_a_bge_m3`.
+- [x] Full audit schema, retrieval integrity và target quality.
+- [x] Chốt IQR `MAX_LENGTH` riêng cho LAW/MEDICAL/WIKI.
+- [x] Đồng bộ right padding và QLoRA recipe qua ba domain.
+- [x] Validate đúng `DatasetDict(train/test)` preprocessing path.
+- [ ] LAW full training kết thúc và adapter smoke test pass.
+- [ ] MEDICAL full training kết thúc và adapter smoke test pass.
+- [ ] WIKI full training kết thúc và adapter smoke test pass.
+- [ ] Ba Hugging Face model revisions và ba W&B run IDs được ghi lại.
+- [ ] Peak VRAM, runtime, GPU-hours và selected checkpoint của ba run được ghi vào manifest.
+- [ ] Stage status đổi từ `IN_PROGRESS` sang `COMPLETED`.
+
+### 16.2. DoD toàn luận văn
+
 Luận văn chỉ hoàn tất khi:
 
-- [ ] Đã xác minh hoặc trung thực gắn nhãn unknown cho legacy context/top-3.
+- [x] Đã xác nhận baseline là `Q_G_CoT_A`; không gọi `qa_len == 3` là ba golden chunks.
 - [ ] L0 của ba domain được giữ nguyên, có revision/checksum.
 - [ ] Có ít nhất C1 và R2 cho cả ba domain.
 - [ ] C1/R2 cùng parent, qids, update budget và selection rule.
@@ -1063,7 +1341,7 @@ Luận văn chỉ hoàn tất khi:
 - [ ] Mọi table/figure sinh từ raw result và run manifest.
 - [ ] Không còn kết quả benchmark chưa thực nghiệm.
 - [ ] Luận văn đạt khoảng 50–55 trang nội dung chính.
-- [ ] Có limitations rõ về continuation vs full RAFT replication.
+- [ ] Có limitations rõ về P=100 hard-distractor arm, optional continuation và full RAFT replication.
 - [ ] Token đã revoke và notebook được làm sạch trước khi nộp/public.
 
 ---
@@ -1087,18 +1365,18 @@ Luận văn chỉ hoàn tất khi:
 
 ## 18. Kết luận thực thi
 
-Thông tin mới không có nghĩa ba adapter cũ vô dụng. Ngược lại, thiết kế hợp lý nhất là biến chúng thành một **điểm phân nhánh chung**:
+Ba adapter `Q_G_CoT_A` cũ là baseline cần giữ nguyên. Stage hiện tại tạo ba adapter `Q_G_D1_D2_CoT_A` độc lập từ cùng Llama 3.1 8B base, không tiếp tục train trên LoRA baseline:
 
 ```text
-                         -> C1-GOLD matched control
-L0 legacy checkpoint ---|-> R1-P100 + hard distractors
-                         -> R2-PMIX + hard distractors
+Llama 3.1 8B base -> Q_G_CoT_A adapter          (baseline L0)
+                  -> Q_G_D1_D2_CoT_A adapter    (current S1/P=100)
+                  -> no-gold/PMIX adapter       (next scenario, chưa chạy)
 ```
 
-Cách này đáp ứng đồng thời ba mục tiêu:
+Cách tổ chức này đáp ứng đồng thời ba mục tiêu:
 
-1. không fine-tune lại toàn bộ từ đầu;
-2. hoàn thành các thành phần RAFT còn thiếu;
+1. giữ toàn bộ dataset và checkpoint đã tạo;
+2. cô lập tác động của từng scenario tốt hơn so với chồng nhiều LoRA không kiểm soát;
 3. có đối chứng đủ sạch để bảo vệ trước hội đồng.
 
-Ưu tiên ngay là xác minh “top-3” thay vì xây kế hoạch dựa trên ký ức chưa chắc chắn. Sau gate đó, hoàn thành Mức A trước, Mức B nếu đủ tài nguyên, rồi benchmark trên test độc lập. Nếu kết quả không tốt hơn control, đây vẫn là một kết quả khoa học hợp lệ về giới hạn của positive-only pre-adaptation và RAFT continuation trên ba miền tiếng Việt.
+Ưu tiên ngay là hoàn thành đủ ba adapter `Q_G_D1_D2_CoT_A`, đóng manifest của stage rồi mới chuyển sang no-gold/PMIX. Mọi scenario sau tiếp tục được xây từ ba source dataset bất biến, chốt `MAX_LENGTH` bằng phân phối prompt thực tế và qua worst-case GPU pilot trước full run. Sau đó hoàn thành các control/mixture cần thiết rồi benchmark trên test độc lập. Nếu hard-distractor hoặc PMIX không tốt hơn control, đây vẫn là kết quả khoa học hợp lệ về giới hạn của RAFT-style fine-tuning trên ba miền tiếng Việt.
