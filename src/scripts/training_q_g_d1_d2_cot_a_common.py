@@ -535,24 +535,49 @@ def tokenize_dataset(dataset, tokenizer, max_length, config):
         max_length=max_length,
         config=config,
     )
-    return dataset.map(
-        preprocess_function,
-        batched=True,
-        batch_size=256,
-        writer_batch_size=256,
-        remove_columns=dataset.column_names,
-        desc="Tokenizing dataset",
-    )
+
+    def tokenize_split(split_name, split_dataset):
+        return split_dataset.map(
+            preprocess_function,
+            batched=True,
+            batch_size=256,
+            writer_batch_size=256,
+            remove_columns=split_dataset.column_names,
+            desc=f"Tokenizing {split_name} dataset",
+        )
+
+    # DatasetDict.column_names là dict dạng {"train": [...], "test": [...]}.
+    # Nếu truyền thẳng dict này vào remove_columns, datasets sẽ hiểu nhầm hai
+    # key "train" và "test" là tên cột. Map từng split để luôn truyền đúng list
+    # column_names của Dataset tương ứng.
+    if isinstance(dataset, DatasetDict):
+        return DatasetDict(
+            {
+                split_name: tokenize_split(split_name, split_dataset)
+                for split_name, split_dataset in dataset.items()
+            }
+        )
+    return tokenize_split("dataset", dataset)
 
 
 def validate_without_gpu(dataframe, tokenizer, max_length, config):
     if dataframe.empty:
         raise ValueError("Không còn record nào sau bước lọc max_length.")
     sample_frame = dataframe.iloc[: min(4, len(dataframe))][TRAINING_COLUMNS]
-    sample_dataset = Dataset.from_pandas(sample_frame, preserve_index=False)
+    if len(sample_frame) < 2:
+        raise ValueError("Cần ít nhất 2 record để validate train/test preprocessing.")
+    split_point = len(sample_frame) - 1
+    # Đi qua đúng split_dataset() như đường training thật để validate luôn giao
+    # diện DataFrame -> DatasetDict -> tokenization cho cả train và test.
+    sample_dataset = split_dataset(sample_frame, split_point)
     tokenized = tokenize_dataset(sample_dataset, tokenizer, max_length, config)
     collator = DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False)
-    batch = collator([tokenized[index] for index in range(len(tokenized))])
+    tokenized_records = [
+        record
+        for split_dataset in tokenized.values()
+        for record in split_dataset
+    ]
+    batch = collator(tokenized_records)
 
     if batch["input_ids"].shape != batch["labels"].shape:
         raise AssertionError("input_ids và labels có shape khác nhau.")
