@@ -1,0 +1,37 @@
+"""Fine-tune Llama 3.1 8B cho MEDICAL: Q + G + D1 + D2 -> CoT + Answer.
+
+Prompt, tokenizer và training hyperparameters bám theo
+``MEDICAL_Training Llama3.1_120k_samples.ipynb``. MAX_LENGTH được tính lại từ
+dataset mới theo upper fence Q3 + 1.5*IQR; G/D1/D2 được xáo trộn deterministic.
+
+Smoke test CPU:
+    python src/scripts/training_medical_q_g_d1_d2_cot_a.py \
+        --validate-only \
+        --dataset-file /tmp/medical_q_g_d1_d2_test.parquet
+
+Training trên GPU server:
+    HF_TOKEN=... WANDB_API_KEY=... python \
+        src/scripts/training_medical_q_g_d1_d2_cot_a.py
+"""
+
+try:
+    from .training_q_g_d1_d2_cot_a_common import DomainTrainingConfig, run
+except ImportError:
+    from training_q_g_d1_d2_cot_a_common import DomainTrainingConfig, run
+
+
+CONFIG = DomainTrainingConfig(
+    domain="MEDICAL",
+    dataset_id="strongpear/medical_q_g_d1_d2_cot_a_bge_m3",
+    train_size=120_000,
+    instruction_intro=(
+        "Bạn là một chuyên gia y tế với khả năng suy luận lâm sàng và phân tích "
+        "thông tin chính xác. Nhiệm vụ của bạn là đọc kỹ ngữ cảnh, đánh giá các "
+        "triệu chứng hoặc thông tin y học được cung cấp, và trả lời câu hỏi một "
+        "cách khoa học và đúng quy trình."
+    ),
+)
+
+
+if __name__ == "__main__":
+    run(CONFIG)
