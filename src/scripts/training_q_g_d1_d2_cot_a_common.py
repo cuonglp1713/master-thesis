@@ -13,6 +13,7 @@ import math
 import os
 import random
 import shutil
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from functools import partial
@@ -23,6 +24,7 @@ from transformers import AutoTokenizer, DataCollatorForLanguageModeling
 
 
 MODEL_BASE = "meta-llama/Llama-3.1-8B"
+MODEL_REVISION = "d04e592bb4f6aa9cfee91e2e20afa771667e1d4b"
 LORA_RANK = 64
 LORA_ALPHA = 256
 MAX_MEMORY_MB = 40960
@@ -37,6 +39,7 @@ EVAL_STEPS = 1_000
 SAVE_STEPS = 500
 SAVE_TOTAL_LIMIT = 3
 NUM_TRAIN_EPOCHS = 1
+MIN_EVAL_SIZE = 1_000
 ATTN_IMPLEMENTATION = "sdpa"
 # SFT/causal-LM training dùng right padding. Với batched model.generate(), tạo
 # tokenizer inference riêng và chuyển sang left padding.
@@ -65,8 +68,11 @@ INVALID_TARGET_VALUES = {
 class DomainTrainingConfig:
     domain: str
     dataset_id: str
+    dataset_revision: str
     train_size: int
     instruction_intro: str
+    benchmark_dataset_id: str | None = None
+    benchmark_dataset_revision: str | None = None
     min_question_chars: int = 10
 
     @property
@@ -98,13 +104,29 @@ def parse_args(config):
         )
     )
     parser.add_argument("--dataset-id", default=config.dataset_id)
+    parser.add_argument("--dataset-revision", default=config.dataset_revision)
     parser.add_argument("--dataset-split", default="train")
+    parser.add_argument(
+        "--benchmark-dataset-id",
+        default=config.benchmark_dataset_id,
+        help=(
+            "Canonical benchmark DatasetDict. Split train quyết định sample "
+            "được phép train; split test được dùng để audit leakage."
+        ),
+    )
+    parser.add_argument(
+        "--benchmark-dataset-revision",
+        default=config.benchmark_dataset_revision,
+    )
+    parser.add_argument("--benchmark-train-split", default="train")
+    parser.add_argument("--benchmark-test-split", default="test")
     parser.add_argument(
         "--dataset-file",
         default=None,
         help="Parquet local thay cho Hub dataset; chủ yếu dùng với --validate-only.",
     )
     parser.add_argument("--model-base", default=MODEL_BASE)
+    parser.add_argument("--model-revision", default=MODEL_REVISION)
     parser.add_argument("--output-dir", default=config.output_dir)
     parser.add_argument("--hub-model-id", default=config.hub_model_id)
     parser.add_argument(
@@ -128,6 +150,12 @@ def parse_args(config):
         help="Nơi lưu histogram và JSON thống kê; mặc định <output-dir>/data_stats.",
     )
     parser.add_argument("--train-size", type=int, default=config.train_size)
+    parser.add_argument(
+        "--min-eval-size",
+        type=int,
+        default=MIN_EVAL_SIZE,
+        help="Số validation record tối thiểu sau cleaning/IQR; mặc định 1.000.",
+    )
     parser.add_argument(
         "--min-question-chars",
         type=int,
@@ -251,12 +279,20 @@ def finalize_runtime_args(args, config):
         "eval_steps",
         "save_steps",
         "save_total_limit",
+        "train_size",
+        "min_eval_size",
     ]
     for field_name in positive_integer_fields:
         if getattr(args, field_name) <= 0:
             raise ValueError(f"--{field_name.replace('_', '-')} phải lớn hơn 0.")
     if args.learning_rate <= 0:
         raise ValueError("--learning-rate phải lớn hơn 0.")
+    if args.max_memory_mb <= 0:
+        raise ValueError("--max-memory-mb phải lớn hơn 0.")
+    if args.model_base != MODEL_BASE and args.model_revision == MODEL_REVISION:
+        # Revision mặc định chỉ thuộc official Meta repo. Cho phép smoke test
+        # với model-base khác mà không vô tình gửi SHA không tồn tại.
+        args.model_revision = None
     if args.eval_steps % args.save_steps != 0:
         raise ValueError(
             "--eval-steps phải chia hết cho --save-steps để mọi best eval step "
@@ -330,6 +366,77 @@ def require_hf_token_for_upload(args, token):
         )
 
 
+def validate_gpu_runtime(args):
+    """Fail sớm trước data preprocessing nếu CUDA/BF16/QLoRA chưa sẵn sàng."""
+    import torch
+
+    gpu_count = torch.cuda.device_count()
+    if gpu_count == 0:
+        raise RuntimeError("Không tìm thấy GPU CUDA; chỉ dùng --validate-only trên CPU.")
+    if not torch.cuda.is_bf16_supported():
+        raise RuntimeError("GPU/PyTorch hiện tại không hỗ trợ BF16 training.")
+
+    try:
+        import bitsandbytes
+        import peft
+        import transformers
+    except ImportError as error:
+        raise RuntimeError(
+            "Thiếu dependency QLoRA: transformers/peft/bitsandbytes."
+        ) from error
+
+    print(
+        "Runtime versions: "
+        f"torch={torch.__version__}, transformers={transformers.__version__}, "
+        f"peft={peft.__version__}, bitsandbytes={bitsandbytes.__version__}"
+    )
+    for index in range(gpu_count):
+        properties = torch.cuda.get_device_properties(index)
+        total_memory_mb = properties.total_memory // (1024 * 1024)
+        if args.max_memory_mb > total_memory_mb:
+            raise ValueError(
+                f"--max-memory-mb={args.max_memory_mb:,} vượt VRAM GPU {index} "
+                f"({total_memory_mb:,} MiB)."
+            )
+        print(
+            f"GPU {index}: {properties.name}; VRAM={total_memory_mb:,} MiB; "
+            f"capability={properties.major}.{properties.minor}"
+        )
+
+
+def validate_training_schedule(train_records, args):
+    """Khóa update/eval/save schedule trước khi load model 8B."""
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    if world_size <= 0:
+        raise ValueError("WORLD_SIZE phải lớn hơn 0.")
+    effective_global_batch = (
+        args.train_batch_size
+        * args.gradient_accumulation_steps
+        * world_size
+    )
+    if train_records % effective_global_batch != 0:
+        raise ValueError(
+            f"train_records={train_records:,} không chia hết effective global "
+            f"batch={effective_global_batch}; hãy chốt lại train_size để số "
+            "optimizer steps deterministic."
+        )
+    update_steps = train_records // effective_global_batch
+    evaluation_count = update_steps // args.eval_steps
+    if evaluation_count == 0:
+        raise ValueError(
+            f"Chỉ có {update_steps:,} update steps nhưng eval_steps="
+            f"{args.eval_steps:,}; sẽ không có best-eval-loss checkpoint."
+        )
+    print(
+        "Training schedule: "
+        f"records={train_records:,}, effective_global_batch="
+        f"{effective_global_batch}, update_steps={update_steps:,}, "
+        f"scheduled_evaluations={evaluation_count:,}, "
+        f"save_every={args.save_steps:,}."
+    )
+    return update_steps
+
+
 def load_source_dataset(args, token):
     if args.dataset_file:
         dataset_path = Path(args.dataset_file)
@@ -344,13 +451,159 @@ def load_source_dataset(args, token):
         dataset = load_dataset(
             args.dataset_id,
             split=args.dataset_split,
+            revision=args.dataset_revision,
             token=token,
         )
+        if args.benchmark_dataset_id:
+            benchmark_train = load_dataset(
+                args.benchmark_dataset_id,
+                split=args.benchmark_train_split,
+                revision=args.benchmark_dataset_revision,
+                token=token,
+            )
+            benchmark_test = load_dataset(
+                args.benchmark_dataset_id,
+                split=args.benchmark_test_split,
+                revision=args.benchmark_dataset_revision,
+                token=token,
+            )
+            dataset = align_scenario_to_canonical_train(
+                dataset,
+                benchmark_train,
+                benchmark_test,
+                args.benchmark_dataset_id,
+            )
 
     if args.limit is not None:
         if args.limit <= 0:
             raise ValueError("--limit phải lớn hơn 0.")
         dataset = dataset.select(range(min(args.limit, len(dataset))))
+    return dataset
+
+
+def normalize_identity_text(value):
+    text = unicodedata.normalize("NFC", str(value or ""))
+    return " ".join(text.split()).strip().casefold()
+
+
+def qg_identity(context, question):
+    payload = json.dumps(
+        [normalize_identity_text(context), normalize_identity_text(question)],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def canonical_qg_by_source_id(dataset, benchmark_id, split_name):
+    required = {"source_row_id", "context", "question"}
+    missing = sorted(required - set(dataset.column_names))
+    if missing:
+        raise ValueError(
+            f"{benchmark_id}[{split_name}] thiếu cột canonical: "
+            + ", ".join(missing)
+        )
+    if len(dataset) == 0:
+        raise ValueError(f"{benchmark_id}[{split_name}] rỗng.")
+
+    identities = {}
+    for source_row_id, context, question in zip(
+        dataset["source_row_id"], dataset["context"], dataset["question"]
+    ):
+        source_row_id = int(source_row_id)
+        if source_row_id in identities:
+            raise ValueError(
+                f"{benchmark_id}[{split_name}] có source_row_id trùng: "
+                f"{source_row_id}."
+            )
+        identities[source_row_id] = qg_identity(context, question)
+    return identities
+
+
+def align_scenario_to_canonical_train(
+    dataset,
+    benchmark_train,
+    benchmark_test,
+    benchmark_id,
+):
+    """Whitelist scenario rows bằng canonical train và audit test leakage."""
+    scenario_required = {"source_row_id", "golden_context", "question"}
+    missing_scenario = sorted(scenario_required - set(dataset.column_names))
+    if missing_scenario:
+        raise ValueError(
+            "Training dataset không thể áp dụng canonical holdout vì thiếu cột: "
+            + ", ".join(missing_scenario)
+        )
+
+    train_qg_by_source_id = canonical_qg_by_source_id(
+        benchmark_train, benchmark_id, "train"
+    )
+    test_qg_by_source_id = canonical_qg_by_source_id(
+        benchmark_test, benchmark_id, "test"
+    )
+    train_source_ids = set(train_qg_by_source_id)
+    test_source_ids = set(test_qg_by_source_id)
+    overlapping_source_ids = train_source_ids & test_source_ids
+    if overlapping_source_ids:
+        raise ValueError(
+            f"{benchmark_id} có {len(overlapping_source_ids):,} source_row_id "
+            "xuất hiện ở cả train và test."
+        )
+    train_qg = set(train_qg_by_source_id.values())
+    test_qg = set(test_qg_by_source_id.values())
+    overlapping_qg = train_qg & test_qg
+    if overlapping_qg:
+        raise ValueError(
+            f"{benchmark_id} có {len(overlapping_qg):,} normalized Q+G "
+            "xuất hiện ở cả train và test."
+        )
+
+    scenario_source_ids = {int(value) for value in dataset["source_row_id"]}
+    missing_train_ids = train_source_ids - scenario_source_ids
+    if missing_train_ids:
+        preview = ", ".join(str(value) for value in sorted(missing_train_ids)[:5])
+        raise ValueError(
+            f"Training scenario thiếu {len(missing_train_ids):,} canonical train "
+            f"source_row_id (ví dụ: {preview}). Dataset/revision không cùng nguồn "
+            "hoặc scenario view chưa được dựng đầy đủ."
+        )
+
+    before = len(dataset)
+
+    def keep_training_row(source_row_id, golden_context, question):
+        source_row_id = int(source_row_id)
+        sample_qg = qg_identity(golden_context, question)
+        return train_qg_by_source_id.get(source_row_id) == sample_qg
+
+    dataset = dataset.filter(
+        keep_training_row,
+        input_columns=["source_row_id", "golden_context", "question"],
+        desc="Aligning scenario to canonical train",
+    )
+    if len(dataset) != len(benchmark_train):
+        raise AssertionError(
+            "Scenario sau canonical whitelist sai số lượng: "
+            f"expected={len(benchmark_train):,}, actual={len(dataset):,}."
+        )
+
+    remaining_source_ids = {int(value) for value in dataset["source_row_id"]}
+    if remaining_source_ids & test_source_ids:
+        raise AssertionError("Canonical test source_row_id lọt vào training pool.")
+    remaining_qg = {
+        qg_identity(context, question)
+        for context, question in zip(
+            dataset["golden_context"], dataset["question"]
+        )
+    }
+    if remaining_qg & test_qg:
+        raise AssertionError("Canonical test Q+G lọt vào training pool.")
+
+    removed = before - len(dataset)
+    print(
+        f"Canonical alignment: giữ đúng {len(dataset):,}/{before:,} scenario "
+        f"row thuộc {benchmark_id}[train], loại {removed:,}; audit "
+        f"{len(benchmark_test):,} test row: PASS."
+    )
     return dataset
 
 
@@ -396,8 +649,12 @@ def create_instruction(row, config):
     )
 
 
-def configure_tokenizer(model_base, token):
-    tokenizer = AutoTokenizer.from_pretrained(model_base, token=token)
+def configure_tokenizer(model_base, model_revision, token):
+    tokenizer = AutoTokenizer.from_pretrained(
+        model_base,
+        revision=model_revision,
+        token=token,
+    )
     tokenizer.padding_side = TRAINING_PADDING_SIDE
     tokenizer.add_eos_token = True
     tokenizer.pad_token = "<|finetune_right_pad_id|>"
@@ -632,6 +889,15 @@ def prepare_dataframe(dataset, tokenizer, args, config):
     statistics["records_removed"] = before_filter - len(dataframe)
     statistics["retention_rate"] = len(dataframe) / before_filter
     statistics["data_cleaning"] = cleaning_statistics
+    statistics["dataset_revision"] = (
+        None if args.dataset_file else args.dataset_revision
+    )
+    statistics["canonical_benchmark_dataset"] = (
+        None if args.dataset_file else args.benchmark_dataset_id
+    )
+    statistics["canonical_benchmark_revision"] = (
+        None if args.dataset_file else args.benchmark_dataset_revision
+    )
     artifacts_dir = args.artifacts_dir or str(Path(args.output_dir) / "data_stats")
     save_length_artifacts(
         lengths,
@@ -648,8 +914,8 @@ def prepare_dataframe(dataset, tokenizer, args, config):
     return dataframe, selected_max_length
 
 
-def split_dataset(dataframe, train_size):
-    validate_split_size(len(dataframe), train_size)
+def split_dataset(dataframe, train_size, min_eval_size=1):
+    validate_split_size(len(dataframe), train_size, min_eval_size)
     dataframe = dataframe.sample(frac=1, random_state=SHUFFLE_SEED).reset_index(drop=True)
     train_frame = dataframe.iloc[:train_size][TRAINING_COLUMNS]
     eval_frame = dataframe.iloc[train_size:][TRAINING_COLUMNS]
@@ -661,13 +927,15 @@ def split_dataset(dataframe, train_size):
     )
 
 
-def validate_split_size(record_count, train_size):
-    if record_count <= train_size:
+def validate_split_size(record_count, train_size, min_eval_size=1):
+    eval_size = record_count - train_size
+    if eval_size < min_eval_size:
         raise ValueError(
-            f"Sau lọc chỉ còn {record_count:,} record, không đủ {train_size:,} train "
-            "và ít nhất 1 eval. Hãy xem histogram/JSON trước khi quyết định split."
+            f"Sau lọc còn {record_count:,} record: {train_size:,} train chỉ để "
+            f"lại {max(eval_size, 0):,} eval, nhỏ hơn min_eval_size="
+            f"{min_eval_size:,}. Hãy xem histogram/JSON trước khi điều chỉnh."
         )
-    return record_count - train_size
+    return eval_size
 
 
 def preprocess_batch(batch, tokenizer, max_length, config):
@@ -797,6 +1065,7 @@ def build_qlora_model(args, tokenizer, token):
     )
     model = AutoModelForCausalLM.from_pretrained(
         args.model_base,
+        revision=args.model_revision,
         quantization_config=quantization_config,
         device_map="auto",
         attn_implementation=args.attn_implementation,
@@ -973,7 +1242,21 @@ def save_dual_final_artifacts(trainer, tokenizer, args, config):
         "domain": config.domain,
         "scenario": "Q_G_D1_D2_CoT_A",
         "base_model": args.model_base,
+        "base_model_revision": args.model_revision,
         "dataset": args.dataset_file or args.dataset_id,
+        "dataset_revision": None if args.dataset_file else args.dataset_revision,
+        "canonical_benchmark_dataset": (
+            None if args.dataset_file else args.benchmark_dataset_id
+        ),
+        "canonical_benchmark_revision": (
+            None if args.dataset_file else args.benchmark_dataset_revision
+        ),
+        "canonical_benchmark_train_split": (
+            None if args.dataset_file else args.benchmark_train_split
+        ),
+        "canonical_benchmark_test_split": (
+            None if args.dataset_file else args.benchmark_test_split
+        ),
         "max_length": args.max_length,
         "train_batch_size_per_device": args.train_batch_size,
         "eval_batch_size_per_device": args.eval_batch_size,
@@ -985,6 +1268,8 @@ def save_dual_final_artifacts(trainer, tokenizer, args, config):
         "precision": "bf16",
         "attention_implementation": args.attn_implementation,
         "num_train_epochs": NUM_TRAIN_EPOCHS,
+        "train_size": args.train_size,
+        "min_eval_size": args.min_eval_size,
     }
 
     last_dir = Path(args.last_output_dir)
@@ -1082,7 +1367,22 @@ def upload_final_artifacts(args, token):
 
 
 def train(args, dataset, tokenizer, token, config):
-    from transformers import Trainer
+    from transformers import Trainer, TrainerCallback
+
+    class FiniteLossCallback(TrainerCallback):
+        """Dừng ngay nếu loss/grad norm NaN hoặc Inf thay vì chạy hết epoch."""
+
+        def on_log(self, args, state, control, logs=None, **kwargs):
+            for metric_name in ("loss", "eval_loss", "grad_norm"):
+                metric_value = (logs or {}).get(metric_name)
+                if metric_value is None:
+                    continue
+                if not math.isfinite(float(metric_value)):
+                    raise FloatingPointError(
+                        f"{metric_name} không hữu hạn tại global_step="
+                        f"{state.global_step}: {metric_value}"
+                    )
+            return control
 
     tokenized_dataset = tokenize_dataset(dataset, tokenizer, args.max_length, config)
     del dataset
@@ -1103,6 +1403,25 @@ def train(args, dataset, tokenizer, token, config):
                 "domain": config.domain,
                 "scenario": "Q_G_D1_D2_CoT_A",
                 "dataset": args.dataset_file or args.dataset_id,
+                "base_model": args.model_base,
+                "base_model_revision": args.model_revision,
+                "dataset_revision": (
+                    None if args.dataset_file else args.dataset_revision
+                ),
+                "canonical_benchmark_dataset": (
+                    None if args.dataset_file else args.benchmark_dataset_id
+                ),
+                "canonical_benchmark_revision": (
+                    None
+                    if args.dataset_file
+                    else args.benchmark_dataset_revision
+                ),
+                "canonical_benchmark_train_split": (
+                    None if args.dataset_file else args.benchmark_train_split
+                ),
+                "canonical_benchmark_test_split": (
+                    None if args.dataset_file else args.benchmark_test_split
+                ),
                 "max_length": args.max_length,
                 "train_batch_size": args.train_batch_size,
                 "eval_batch_size": args.eval_batch_size,
@@ -1114,6 +1433,8 @@ def train(args, dataset, tokenizer, token, config):
                 "precision": "bf16",
                 "attention_implementation": args.attn_implementation,
                 "early_stopping": False,
+                "train_size": args.train_size,
+                "min_eval_size": args.min_eval_size,
             },
         )
 
@@ -1123,6 +1444,7 @@ def train(args, dataset, tokenizer, token, config):
         eval_dataset=tokenized_dataset["test"],
         args=training_args,
         data_collator=DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False),
+        callbacks=[FiniteLossCallback()],
     )
     try:
         trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
@@ -1155,12 +1477,37 @@ def train(args, dataset, tokenizer, token, config):
 def run(config):
     args = finalize_runtime_args(parse_args(config), config)
     token = get_hf_token()
+    if not args.dataset_file and not args.benchmark_dataset_id:
+        raise ValueError(
+            "Training từ Hub bắt buộc có --benchmark-dataset-id để loại "
+            "canonical test và ngăn benchmark leakage."
+        )
     if not args.validate_only:
+        if not args.dataset_file and args.dataset_split.casefold() == "test":
+            raise ValueError(
+                "Từ chối training trên dataset split='test' để tránh benchmark "
+                "leakage. Hãy dùng split='train'."
+            )
         require_hf_token_for_upload(args, token)
         validate_final_artifact_targets(args)
+        validate_gpu_runtime(args)
     print(f"Domain: {config.domain}")
     print(f"Dataset: {args.dataset_file or args.dataset_id}")
+    if not args.dataset_file:
+        print(f"Scenario revision: {args.dataset_revision}")
+    if args.dataset_file:
+        print("Canonical benchmark exclusion: skipped for local dataset-file smoke test")
+    elif args.benchmark_dataset_id:
+        print(
+            "Canonical split authority: "
+            f"{args.benchmark_dataset_id}[{args.benchmark_train_split}]; "
+            f"leakage audit=[{args.benchmark_test_split}]; "
+            f"revision={args.benchmark_dataset_revision}"
+        )
+    else:
+        print("Canonical benchmark exclusion: DISABLED")
     print(f"Base model: {args.model_base}")
+    print(f"Base model revision: {args.model_revision}")
     print(
         "Batch config: "
         f"micro={args.train_batch_size}, "
@@ -1178,7 +1525,7 @@ def run(config):
 
     source_dataset = load_source_dataset(args, token)
     validate_source_schema(source_dataset)
-    tokenizer = configure_tokenizer(args.model_base, token)
+    tokenizer = configure_tokenizer(args.model_base, args.model_revision, token)
     dataframe, selected_max_length = prepare_dataframe(
         source_dataset, tokenizer, args, config
     )
@@ -1186,7 +1533,9 @@ def run(config):
     gc.collect()
     args.max_length = selected_max_length
     if args.validate_only:
-        eval_size = validate_split_size(len(dataframe), args.train_size)
+        eval_size = validate_split_size(
+            len(dataframe), args.train_size, args.min_eval_size
+        )
         print(
             f"Split dự kiến: train={args.train_size:,}; eval={eval_size:,}; "
             f"total={len(dataframe):,}."
@@ -1196,9 +1545,12 @@ def run(config):
         )
         return
 
-    dataset = split_dataset(dataframe, args.train_size)
+    dataset = split_dataset(
+        dataframe, args.train_size, min_eval_size=args.min_eval_size
+    )
     del dataframe
     gc.collect()
     print(f"Train records: {len(dataset['train']):,}")
     print(f"Eval records: {len(dataset['test']):,}")
+    validate_training_schedule(len(dataset["train"]), args)
     train(args, dataset, tokenizer, token, config)

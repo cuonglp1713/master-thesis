@@ -8,7 +8,8 @@ giữa ba domain; MAX_LENGTH được tính lại từ dataset mới theo upper 
 Smoke test CPU:
     python src/scripts/training_wiki_q_g_d1_d2_cot_a.py \
         --validate-only \
-        --dataset-file /tmp/wiki_q_g_d1_d2_test.parquet
+        --dataset-file /tmp/wiki_q_g_d1_d2_test.parquet \
+        --train-size 4 --min-eval-size 1 --max-length 4096
 
 Training trên GPU server:
     HF_TOKEN=... WANDB_API_KEY=... python \
@@ -24,9 +25,14 @@ except ImportError:
 CONFIG = DomainTrainingConfig(
     domain="WIKI",
     dataset_id="strongpear/wiki_q_g_d1_d2_cot_a_bge_m3",
-    # Dataset vẫn mang nhãn 150k theo quy ước; sau clean + IQR còn 146,739 mẫu.
-    # Dùng 145k train để giữ lại tập eval độc lập, tương tự LAW và MEDICAL.
-    train_size=145_000,
+    dataset_revision="9cbea8bb61345603e43aa7dc0795900abf6388e7",
+    benchmark_dataset_id=(
+        "strongpear/wiki_QA_with_context_150k_samples_benchmark_split_v1"
+    ),
+    benchmark_dataset_revision="f360e2fd772baa64cd11415c2317caabdfb41388",
+    # Sau canonical alignment + cleaning + IQR còn 145.749 mẫu. Dùng 144k
+    # train để giữ 1.749 validation record và vượt min_eval_size=1.000.
+    train_size=144_000,
     instruction_intro=(
         "Bạn là một chuyên gia kiến thức tổng hợp với khả năng suy luận logic. "
         "Nhiệm vụ của bạn là đọc kỹ ngữ cảnh, phân tích thông tin từ các lĩnh vực "

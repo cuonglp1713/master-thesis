@@ -9,7 +9,8 @@ MAX_LENGTH bằng IQR.
 Smoke test CPU:
     python src/scripts/training_law_q_g_d1_d2_cot_a.py \
         --validate-only \
-        --dataset-file /tmp/law_q_g_d1_d2_test_final.parquet
+        --dataset-file /tmp/law_q_g_d1_d2_test_final.parquet \
+        --train-size 4 --min-eval-size 1 --max-length 4096
 
 Training trên GPU server:
     HF_TOKEN=... WANDB_API_KEY=... python \
@@ -25,7 +26,12 @@ except ImportError:
 CONFIG = DomainTrainingConfig(
     domain="LAW",
     dataset_id="strongpear/law_q_g_d1_d2_cot_a_bge_m3",
-    train_size=90_000,
+    dataset_revision="d9705d3141c5305703ac86dfb00eeae00ae17ad5",
+    benchmark_dataset_id=(
+        "strongpear/law_QA_with_context_95k_samples_benchmark_split_v1"
+    ),
+    benchmark_dataset_revision="b2455a28d66befa200ab4030440df1515d6e81e1",
+    train_size=89_000,
     instruction_intro=(
         "Bạn là một chuyên gia pháp luật với khả năng phân tích và suy luận dựa "
         "trên các điều khoản pháp lý. Nhiệm vụ của bạn là đọc kỹ ngữ cảnh, xem "

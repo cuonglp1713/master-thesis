@@ -8,7 +8,8 @@ Q3 + 1.5*IQR và G/D1/D2 được xáo trộn deterministic.
 Smoke test CPU:
     python src/scripts/training_medical_q_g_d1_d2_cot_a.py \
         --validate-only \
-        --dataset-file /tmp/medical_q_g_d1_d2_test.parquet
+        --dataset-file /tmp/medical_q_g_d1_d2_test.parquet \
+        --train-size 4 --min-eval-size 1 --max-length 4096
 
 Training trên GPU server:
     HF_TOKEN=... WANDB_API_KEY=... python \
@@ -24,7 +25,12 @@ except ImportError:
 CONFIG = DomainTrainingConfig(
     domain="MEDICAL",
     dataset_id="strongpear/medical_q_g_d1_d2_cot_a_bge_m3",
-    train_size=120_000,
+    dataset_revision="26e7815c141cccb56ae3a503097c583a460f8f35",
+    benchmark_dataset_id=(
+        "strongpear/medical_QA_with_context_120k_samples_benchmark_split_v1"
+    ),
+    benchmark_dataset_revision="83aabb4edeab1122730579f5453597ec5bcf0bd8",
+    train_size=119_000,
     instruction_intro=(
         "Bạn là một chuyên gia y tế với khả năng suy luận lâm sàng và phân tích "
         "thông tin chính xác. Nhiệm vụ của bạn là đọc kỹ ngữ cảnh, đánh giá các "

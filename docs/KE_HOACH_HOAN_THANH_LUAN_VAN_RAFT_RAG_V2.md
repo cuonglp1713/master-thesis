@@ -38,6 +38,13 @@ Question + Golden context + 2 hard distractors -> CoT + Answer
 | MEDICAL | `strongpear/medical_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Pending sau benchmark freeze |
 | WIKI | `strongpear/wiki_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Pending sau benchmark freeze |
 
+Ba training wrapper vẫn đọc đúng scenario dataset `*_q_g_d1_d2_cot_a_bge_m3`,
+nhưng repo này chỉ là feature store cung cấp D1/D2. Canonical benchmark
+`[train]` mới là split authority: trainer whitelist chính xác theo
+`source_row_id` và normalized Q+G, audit không giao với canonical `[test]`, rồi
+mới cleaning, IQR và chia train/eval nội bộ. Không chạy full training trước khi
+ba canonical benchmark repo được push, pin revision và kiểm tra alignment.
+
 Artifact ledger tạm thời:
 
 | Domain | W&B run | Model repo dự kiến | Selected revision/checkpoint | Status |
@@ -108,17 +115,22 @@ Full audit ba output dataset cho thấy:
 
 `MAX_LENGTH` dưới đây là độ dài **toàn bộ training sequence thực tế**, gồm instruction, context, question, CoT, answer, special tokens và EOS.
 
-| Domain | Raw scenario rows | Quality removed | Exact duplicates | Sau clean | Q1 / Median / Q3 | IQR `MAX_LENGTH` | Sau IQR | Train / Eval |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| LAW | 95.280 | 61 | 1.804 | 93.415 | 1.587 / 1.776 / 1.957 | 2.512 | 91.024 | 90.000 / 1.024 |
-| MEDICAL | 122.356 | 154 | 595 | 121.607 | 1.456 / 1.750 / 1.999 | 2.814 | 121.606 | 120.000 / 1.606 |
-| WIKI | 147.507 | 760 | 0 | 146.747 | 1.605 / 1.967 / 2.112 | 2.873 | 146.739 | 145.000 / 1.739 |
+| Domain | Raw scenario | Canonical train pool | Quality removed | Exact duplicates | Sau clean | Q1 / Median / Q3 | IQR `MAX_LENGTH` | Sau IQR | Train / Eval |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| LAW | 95.280 | 94.279 | 60 | 1.804 | 92.415 | 1.587 / 1.776 / 1.957 | 2.512 | 90.048 | 89.000 / 1.048 |
+| MEDICAL | 122.356 | 121.356 | 151 | 595 | 120.610 | 1.457 / 1.751 / 1.999 | 2.812 | 120.609 | 119.000 / 1.609 |
+| WIKI | 147.507 | 146.507 | 750 | 0 | 145.757 | 1.605 / 1.967 / 2.112 | 2.873 | 145.749 | 144.000 / 1.749 |
 
 Vị trí golden sau deterministic shuffle gần cân bằng:
 
-- LAW: `31.440 / 31.059 / 30.916` ở vị trí `1/2/3`;
-- MEDICAL: `40.766 / 40.531 / 40.310`;
-- WIKI: `49.009 / 48.916 / 48.822`.
+- LAW: `31.109 / 30.722 / 30.584` ở vị trí `1/2/3`;
+- MEDICAL: `40.435 / 40.199 / 39.976`;
+- WIKI: `48.666 / 48.589 / 48.502`.
+
+Các số trên được tính lại sau khi canonical split đã push. Mỗi domain bắt buộc
+chừa ít nhất 1.000 validation records; guard `min_eval_size=1000` làm script
+dừng trước khi load model nếu cleaning/IQR hoặc revision khác khiến eval nhỏ
+hơn ngưỡng. `train_size` vì vậy giảm đồng đều 1.000 so với config tạm trước đó.
 
 ### 0.5. Cách chọn `MAX_LENGTH` bắt buộc cho mọi scenario mới
 
@@ -169,11 +181,15 @@ Con số 1.344 của LAW `Q_G_CoT_A` cũ chỉ là kết quả outlier analysis 
 | Gradient clipping | `max_grad_norm=1.0` |
 | Epoch | 1 |
 | Eval/save/log | `1.000 / 500 / 10` steps |
+| Validation floor | ít nhất 1.000 record/domain sau canonical alignment + cleaning + IQR |
 | Eval memory | `prediction_loss_only=True`; không giữ logits vì chưa chạy generation metric trong training |
 | Checkpoint retention | `save_total_limit=3` |
 | Checkpoint policy mới | không early stopping; `load_best_model_at_end=False`; chạy đủ 1 epoch; giữ `best-eval-loss` và `last-full-epoch` |
 | Resume policy | rolling checkpoint local giữ model/optimizer/scheduler/RNG; không upload ở mỗi save step |
 | Document/split seed | 17 |
+| Data authority | canonical `[train]` whitelist theo cả `source_row_id` và normalized Q+G; canonical `[test]` audit leakage |
+| Revision policy | pin exact SHA của base model, scenario dataset và canonical benchmark dataset |
+| Numerical guard | dừng ngay khi loss/eval_loss/grad_norm là NaN hoặc Inf |
 
 Model output dự kiến:
 
@@ -298,6 +314,101 @@ Stage training `Q_G_D1_D2_CoT_A` tạm dừng ở trạng thái `PENDING`. Công
 6. calibration automated metrics bằng human labels, đặc biệt cho luật/y tế;
 7. freeze `evaluation_protocol_v2` và test checksum;
 8. dual-checkpoint policy và stability recipe đã được sửa/smoke-test không GPU; sau benchmark freeze mới chạy GPU pilot, smoke load/push thật và full epoch.
+
+### 0.12. Benchmark train/test split v1 — dry-run hoàn thành, chưa freeze
+
+Ba source dataset ban đầu trên Hub chỉ có split `train`. Tuy nhiên ba baseline
+`Q_G_CoT_A` trước đây đã materialize các dataset `golden_*` với split row-level
+theo seed 17:
+
+| Domain | Baseline train | Baseline holdout test |
+|---|---:|---:|
+| LAW | 90.000 | 4.786 |
+| MEDICAL | 125.000 | 4.252 |
+| WIKI | 150.000 | 4.308 |
+
+Benchmark v1 phải lấy candidate từ các holdout này để tránh chọn lại đúng Q+G
+đã dùng trong baseline train. Script thực thi là
+`src/scripts/data_processing_benchmark_train_test_splits.py` và tạo ba repo
+canonical, không gắn với riêng scenario D1/D2:
+
+```text
+strongpear/law_QA_with_context_95k_samples_benchmark_split_v1
+strongpear/medical_QA_with_context_120k_samples_benchmark_split_v1
+strongpear/wiki_QA_with_context_150k_samples_benchmark_split_v1
+```
+
+Mỗi repo là `DatasetDict(train, test)`, test mặc định 1.000 mẫu và chỉ có schema
+canonical: `benchmark_id`, `source_row_id`, `domain`, `question`, `context`
+(golden), `CoT`, `answer` cùng fingerprint/provenance. Output tuyệt đối không
+chứa D1/D2, vì test set này phải dùng xuyên suốt mọi model/scenario. Bản
+`_bge_m3` chỉ được dùng làm nguồn canonicalization vì đã có `source_row_id` và
+Q/G/CoT/A tách cột; ba dataset đó không bị ghi đè.
+
+Các chế độ benchmark là những **evaluation view** bất biến dựng trên cùng test
+IDs, không phải các test set mới:
+
+- closed-book: `Q`;
+- oracle: `Q + G`;
+- hard-noise: `Q + G + D1 + D2`;
+- retrieved: `Q + top-k`;
+- missing-gold/no-answer khi protocol yêu cầu.
+
+Mọi view phải join bằng `benchmark_id` hoặc `source_row_id` và giữ nguyên
+question/reference answer. `CoT` là reference để audit/phân tích, không đưa vào
+input model khi benchmark answer generation. Mọi scenario training hiện tại và
+tương lai phải lấy canonical `[train]` làm whitelist; scenario dataset chỉ bổ
+sung field như D1/D2/retrieval metadata. Split `eval` dùng trong Trainer là dev
+nội bộ lấy từ canonical train pool sau cleaning, không phải sealed benchmark
+test.
+
+Primary split unit là cặp normalized `Q+G`, không phải chỉ row index:
+
+1. Q+G phải thuộc baseline `test` và không thuộc baseline `train`;
+2. chọn deterministic bằng SHA-256 priority với seed `20260825`;
+3. tối đa một selected QA trên mỗi normalized golden context;
+4. xóa selected row và mọi exact duplicate Q+G khỏi output train;
+5. pin revision đầu vào; manifest lưu `source_row_id`, SHA-256 của Q/G/full QA
+   và checksum của toàn test set;
+6. output Hub mặc định private và script từ chối ghi đè repo đã tồn tại.
+
+Không tuyên bố ba baseline cũ document-disjoint: notebook cũ split theo row,
+nên cùng question hoặc context có thể xuất hiện trong QA khác. Primary protocol
+không purge toàn bộ document trùng vì sẽ thay đổi mạnh training budget và làm
+so sánh với baseline cũ mất công bằng; thay vào đó bảo đảm Q+G identity không
+leak và có thể xây thêm document-disjoint sensitivity benchmark riêng về sau.
+
+Kết quả full dry-run primary ngày 25/08/2026:
+
+| Domain | Q+G holdout candidates | Distinct-context test | Output train | Q+G duplicate loại thêm | Leakage audit |
+|---|---:|---:|---:|---:|---|
+| LAW | 4.378 | 1.000 | 94.279 | 1 | PASS |
+| MEDICAL | 3.287 | 1.000 | 121.356 | 0 | PASS |
+| WIKI | 4.120 | 1.000 | 146.507 | 0 | PASS |
+
+**Trạng thái:** ba canonical DatasetDict đã push private và split v1 đã freeze
+theo exact revision/checksum sau:
+
+| Domain | Canonical revision | Test-set fingerprint SHA-256 |
+|---|---|---|
+| LAW | `b2455a28d66befa200ab4030440df1515d6e81e1` | `38b7384ed830f62fc8f4f5ffa6da49fd7eada21ee8c5f154bb3dcde7d356f547` |
+| MEDICAL | `83aabb4edeab1122730579f5453597ec5bcf0bd8` | `6cdbdc40275ba2a17ad16862725bc232f78ddd446e0a5008553f46c88281900a` |
+| WIKI | `f360e2fd772baa64cd11415c2317caabdfb41388` | `963e1689ee4a690561146f71a6b67673f38e7175276f95c24a2d78f9a7481e57` |
+
+Freeze ở đây là freeze **dataset membership/provenance**; benchmark metrics,
+prompt và inference protocol vẫn là work package kế tiếp chưa freeze.
+
+Materialization regression test LAW đã pass đúng `94.279 train / 1.000 test`.
+Lưu ý triển khai: `datasets.Dataset.from_generator` diễn giải mọi `list` trong
+`gen_kwargs` là danh sách shard và sẽ gọi generator lặp lại. Index collection
+phải truyền bằng `tuple`; runtime assertion bắt buộc đối chiếu số row dự kiến và
+thực tế trước khi save/push để ngăn tạo dataset phình sai số lượng.
+
+Real Hub alignment test cả ba domain đã pass: trainer giữ đúng
+`94.279/95.280` LAW, `121.356/122.356` MEDICAL và `146.507/147.507` WIKI;
+canonical test đều 1.000 row và không leakage. Canonical repo không chứa D1/D2,
+vì vậy trainer vẫn phải join/whitelist scenario `_bge_m3`; không được dùng
+canonical train đơn lẻ làm input cho scenario `Q+G+D1+D2`.
 
 ---
 
@@ -999,8 +1110,9 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 | Full schema/retrieval/token validation | `DONE` | Ba domain pass |
 | LAW run đầu `Q_G_D1_D2_CoT_A` | `EARLY_STOPPED / DIAGNOSTIC` | 12.000/22.500 step; loss collapse; không phải full model |
 | Preserve LAW diagnostic evidence | `DONE` | Giữ W&B và screenshot; không dùng checkpoint run lỗi làm model kết quả |
-| Dual-save + stability recipe trong common script | `DONE (NO-GPU SMOKE)` | Đã bỏ early stopping, thêm BF16/BS2-GA2/LR2e-5 và test best/last bằng trainer giả lập; GPU/Hub thật pending |
-| Xây benchmark dataset + metrics | `NEXT / IN PROGRESS` | Ưu tiên hiện tại; freeze trước full training tiếp theo |
+| Dual-save + stability recipe trong common script | `DONE (NO-GPU + REAL-DATA VALIDATION)` | Bỏ early stopping, BF16/BS2-GA2/LR2e-5, min eval 1.000, finite-loss guard; fake best/last và ba domain validate-only pass; GPU pilot pending |
+| Build benchmark train/test split v1 | `PUSHED / DATASET FROZEN` | 1.000 Q+G-disjoint test/domain; ba private revision/checksum đã pin |
+| Xây benchmark metrics/protocol | `NEXT / IN PROGRESS` | Freeze evaluator trước full benchmark generation |
 | Train LAW full epoch | `PENDING` | Sau benchmark freeze, loss audit và dual-save smoke |
 | Train MEDICAL full epoch | `PENDING` | Sau benchmark freeze |
 | Train WIKI full epoch | `PENDING` | Sau benchmark freeze |
@@ -1459,6 +1571,10 @@ selected_checkpoint, dev_metrics
 - [x] Tắt early stopping và no-GPU smoke-test dual save `best-eval-loss`/`last-full-epoch`.
 - [ ] GPU smoke xác minh peak VRAM, resume checkpoint và load/push thật cả hai adapter.
 - [x] Giữ W&B/screenshot LAW run lỗi làm diagnostic evidence; loại checkpoint khỏi candidate benchmark.
+- [x] Script benchmark split và full dry-run 1.000 test/domain pass.
+- [x] Push private ba canonical `*_benchmark_split_v1`, pin revisions và test-set checksums.
+- [x] Canonical alignment + cleaning/IQR + split/tokenizer/collator validation pass trên cả ba Hub datasets.
+- [x] Pin exact base-model/scenario/canonical revisions trong training wrappers; giữ tối thiểu 1.000 eval records.
 - [ ] LAW full training kết thúc và adapter smoke test pass.
 - [ ] MEDICAL full training kết thúc và adapter smoke test pass.
 - [ ] WIKI full training kết thúc và adapter smoke test pass.
@@ -1554,7 +1670,7 @@ Quyết định mới ngày 25/08/2026:
 5. Không dùng sealed test để chọn hậu nghiệm version thắng; phải báo cáo cả best và last.
 6. Trước full run phải audit loss collapse và smoke-test dual save/resume/Hugging Face revisions.
 
-Config stage hiện tại nằm ở src/scripts/training_q_g_d1_d2_cot_a_common.py và ba domain entry scripts. LAW với MAX_LENGTH=2512, batch=4, grad_acc=1 đã dùng khoảng 132/140,4 GiB H200. MEDICAL MAX_LENGTH=2814, WIKI=2873; phải GPU pilot và có thể giảm batch 4/1 -> 2/2 -> 1/4 để giữ effective batch. Không copy MAX_LENGTH giữa scenario/domain; luôn tính lại histogram + IQR trên exact prompt.
+Config stage hiện tại nằm ở src/scripts/training_q_g_d1_d2_cot_a_common.py và ba domain entry scripts. LAW với MAX_LENGTH=2512, batch=4, grad_acc=1 đã dùng khoảng 132/140,4 GiB H200 trong run diagnostic. Recipe rerun đã giảm chung về micro-batch 2, grad_acc 2; MEDICAL MAX_LENGTH=2812, WIKI=2873. Train/eval mới là LAW 89.000/1.048, MEDICAL 119.000/1.609 và WIKI 144.000/1.749 sau canonical alignment + cleaning + IQR. Vẫn phải GPU pilot đo peak trước full run; nếu cần giảm tiếp về 1/4 thì giữ effective batch bằng 4. Không copy MAX_LENGTH giữa scenario/domain; luôn tính lại histogram + IQR trên exact prompt.
 
 Hãy tiếp tục bằng việc thiết kế/triển khai benchmark dataset và evaluation protocol, không tự ý khởi chạy lại training hoặc đánh dấu stage hoàn thành.
 ```
