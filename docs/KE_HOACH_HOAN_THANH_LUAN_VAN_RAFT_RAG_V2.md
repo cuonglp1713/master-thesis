@@ -4,9 +4,9 @@
 
 **Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)
 
-**Ngày cập nhật:** 24/08/2026
+**Ngày cập nhật:** 25/08/2026
 
-**Trạng thái hiện tại:** stage `Q_G_D1_D2_CoT_A` đang thực hiện; data processing và validation đã xong cho ba miền, LAW đang train full, MEDICAL/WIKI chờ train
+**Trạng thái hiện tại:** stage `Q_G_D1_D2_CoT_A` tạm `PENDING`; data processing/validation đã xong cho ba miền, LAW có một run early-stopped chưa đạt full epoch, MEDICAL/WIKI chưa train; ưu tiên kế tiếp là xây và freeze benchmark suite
 
 **Lý do có V2:** theo dõi lần lượt các scenario retrieval-aware từ baseline `Q_G_CoT_A`, sau đó benchmark và hoàn thành luận văn
 
@@ -30,27 +30,31 @@ Question + Golden context + 2 hard distractors -> CoT + Answer
 
 Đây là nhánh **gold-always-present**, tương ứng `P=100` trong ký hiệu RAFT-style. Stage này đã đưa hard distractors vào training nhưng **chưa** bao gồm nhánh `(1-P)%` không có golden context. Vì vậy không được gọi riêng stage này là full RAFT/PMIX.
 
-**Trạng thái tổng của stage: `IN_PROGRESS — WAITING_FOR_3_TRAINED_MODELS`.**
+**Trạng thái tổng của stage: `PENDING — BENCHMARK_FIRST, TRAINING_NOT_COMPLETE`.**
 
 | Domain | Dataset scenario trên Hub | Data processing | Training script | Full model |
 |---|---|---|---|---|
-| LAW | `strongpear/law_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Đang train thành công; chưa đóng stage |
-| MEDICAL | `strongpear/medical_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Chờ train |
-| WIKI | `strongpear/wiki_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Chờ train |
+| LAW | `strongpear/law_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Run đầu dừng ở 12.000/22.500 step; chưa phải full model |
+| MEDICAL | `strongpear/medical_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Pending sau benchmark freeze |
+| WIKI | `strongpear/wiki_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Pending sau benchmark freeze |
 
 Artifact ledger tạm thời:
 
 | Domain | W&B run | Model repo dự kiến | Selected revision/checkpoint | Status |
 |---|---|---|---|---|
-| LAW | `fjz9kvew` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64` | `TBD_AFTER_TRAINING` | Running, 22.500 optimizer steps dự kiến |
+| LAW | `fjz9kvew` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64` | local `checkpoint-2000`, `checkpoint-11800`, `checkpoint-12000`; Hub revision cần pin | Early-stopped ở epoch 0,5333; eval loss collapse; chỉ là artifact chẩn đoán |
 | MEDICAL | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64` | `TBD` | Pending |
 | WIKI | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64` | `TBD` | Pending |
 
+Trong LAW run đầu, `checkpoint-2000` được giữ vì là best theo `eval_loss`; `checkpoint-11800` và `checkpoint-12000` là hai checkpoint gần nhất do `save_total_limit=3`. Không gọi `checkpoint-12000` là `last-full-epoch` vì run chưa đi hết epoch.
+
 Chỉ đổi trạng thái stage thành `COMPLETED` sau khi:
 
-- cả ba run train kết thúc;
-- ba adapter load/inference smoke test thành công;
-- adapter, tokenizer, config, W&B run và Hugging Face revision được ghi vào artifact ledger;
+- benchmark protocol/dev/final test đã freeze;
+- cả ba full-epoch run train kết thúc;
+- cả sáu adapter `best-eval-loss`/`last-full-epoch` load và inference smoke test thành công;
+- adapter, tokenizer, config, W&B run và Hugging Face revisions được ghi vào artifact ledger;
+- cả best/last được benchmark hậu kỳ theo cùng protocol;
 - không có model nào chỉ tồn tại dưới dạng checkpoint chưa kiểm tra.
 
 ### 0.2. Ba source dataset bất biến cho các scenario tiếp theo
@@ -159,7 +163,7 @@ Con số 1.344 của LAW `Q_G_CoT_A` cũ chỉ là kết quả outlier analysis 
 | Epoch | 1 |
 | Eval/save/log | `200 / 200 / 10` steps |
 | Checkpoint retention | `save_total_limit=3` |
-| Model selection | best `eval_loss`, early stopping patience 50 |
+| Checkpoint policy mới | không early stopping; chạy đủ 1 epoch; giữ `best-eval-loss` và `last-full-epoch` |
 | Document/split seed | 17 |
 
 Model output dự kiến:
@@ -233,6 +237,44 @@ Trước mỗi full run mới:
 - Sau tối ưu, full CPU validation quan sát peak RSS khoảng 5,7 GiB cho LAW và 9,0 GiB cho WIKI.
 - Validate-only không thay thế GPU pilot: nó kiểm tra schema/token/collator/config, không chứng minh model 8B sẽ fit VRAM.
 
+### 0.10. Quyết định benchmark-first và dual-checkpoint ngày 25/08/2026
+
+Không generate toàn bộ dev set ở mỗi chu kỳ checkpoint vì chi phí inference sẽ kéo dài đáng kể full training. Policy mới cho mọi full run tiếp theo:
+
+1. Trong lúc train chỉ log teacher-forced `eval_loss`, loss/gradient/learning rate, memory và checkpoint định kỳ; không chạy generation metrics mỗi 200 step.
+2. Tắt `EarlyStoppingCallback`; mỗi scenario/domain phải chạy đủ epoch hoặc fixed update budget đã freeze.
+3. Sau final optimizer step, lưu riêng hai adapter bất biến:
+
+   ```text
+   best-eval-loss     = checkpoint có eval_loss thấp nhất
+   last-full-epoch    = weights ngay sau optimizer step cuối của full epoch
+   ```
+
+4. Việc lưu `last-full-epoch` phải diễn ra trước khi Trainer restore best weights. Không được để `load_best_model_at_end=True` khiến lệnh `save_model()` cuối ghi đè nhầm best thành last.
+5. Hai adapter được push thành hai Hugging Face revisions/tags hoặc hai repo có tên tường minh; manifest ghi global step, commit SHA, best metric và training state.
+6. `best-eval-loss` chỉ là tên selection rule, không mặc định đồng nghĩa model QA tốt nhất. Hai phiên bản sẽ được benchmark và báo cáo song song sau training.
+7. Không dùng kết quả trên sealed final test để chọn hậu nghiệm một phiên bản rồi chỉ báo cáo phiên bản thắng. Benchmark dev/calibration được dùng hoàn thiện parser/metric; final test dùng để báo cáo cả hai.
+
+Trước full run kế tiếp phải smoke-test cơ chế dual-save trên run nhỏ để chứng minh:
+
+- local rolling checkpoint resume được;
+- best và last có checksum khác nhau khi weights khác nhau;
+- load được cả hai revision từ Hub;
+- `last-full-epoch` thực sự có `global_step == expected_total_steps`.
+
+### 0.11. Next work package: xây và freeze benchmark suite
+
+Stage training `Q_G_D1_D2_CoT_A` tạm dừng ở trạng thái `PENDING`. Công việc ưu tiên ngay không phải train MEDICAL/WIKI mà là:
+
+1. chốt benchmark schema và provenance;
+2. xây dev/calibration split và sealed final-test split cho LAW/WIKI/MEDICAL;
+3. kiểm tra overlap với toàn bộ source/scenario training data;
+4. chốt inference prompt, answer parser và deterministic decoding;
+5. triển khai Vietnamese answer metrics, groundedness/faithfulness và RAFT robustness regimes;
+6. calibration automated metrics bằng human labels, đặc biệt cho luật/y tế;
+7. freeze `evaluation_protocol_v2` và test checksum;
+8. sau đó mới sửa dual-checkpoint training policy, audit loss collapse và chạy lại full epoch.
+
 ---
 
 ## 1. Điều chỉnh quan trọng sau thông tin mới
@@ -267,12 +309,13 @@ Các phương án continuation từ L0 ở phần sau vẫn có thể dùng như
 
 Critical path thực tế hiện tại:
 
-1. hoàn thành và smoke-test ba model `Q_G_D1_D2_CoT_A`;
-2. đóng artifact ledger của stage;
-3. xây scenario tiếp theo từ lại ba source dataset bất biến;
-4. hoàn thành các nhánh no-gold/mixture cần thiết để tiến gần full RAFT;
-5. tạo test set và benchmark headline;
-6. top-k, gold-position và missing-gold lúc inference vẫn không cần checkpoint riêng.
+1. xây và freeze benchmark suite gồm dev/calibration + sealed final test;
+2. audit LAW loss collapse và smoke-test dual-checkpoint save/resume/push;
+3. chạy đủ một epoch cho ba model `Q_G_D1_D2_CoT_A`;
+4. lưu cả `best-eval-loss` và `last-full-epoch` cho mỗi domain;
+5. benchmark hậu kỳ hai phiên bản trên cùng protocol;
+6. đóng artifact ledger của stage rồi mới quyết định scenario no-gold/PMIX tiếp theo;
+7. top-k, gold-position và missing-gold lúc inference vẫn không cần checkpoint riêng.
 
 ---
 
@@ -295,7 +338,7 @@ Paper cũng nhấn mạnh rationale có trích dẫn trực tiếp bằng chứn
 | Thành phần | Hiện có | Trạng thái | Việc cần làm |
 |---|---|---|---|
 | `Q + G -> CoT + answer` | Có adapter ở cả ba miền | Đã huấn luyện | Giữ làm `L0-QG` baseline |
-| Golden + 2 hard distractors | Ba dataset scenario đã có | LAW đang train; MEDICAL/WIKI chờ | Hoàn tất đủ ba adapter `Q_G_D1_D2_CoT_A` |
+| Golden + 2 hard distractors | Ba dataset scenario đã có | Training pending; LAW run đầu chỉ dùng chẩn đoán | Freeze benchmark, audit collapse rồi hoàn tất đủ ba adapter `Q_G_D1_D2_CoT_A` |
 | Retrieval provenance G/D1/D2 | Có model, score, rank, corpus index, top-k | Đã full audit stage hiện tại | Giữ manifest/revision; tiếp tục false-negative audit ở scenario mới |
 | Distractor-only nhưng target vẫn là answer | Chưa thấy | Chưa huấn luyện | Tạo theo tỷ lệ `(1-P)` |
 | DSF, Q → A không context | Chưa thấy | Chưa huấn luyện | Baseline nên có, ít nhất ở một miền |
@@ -387,7 +430,7 @@ Hai checkpoint family đã/đang được triển khai thực tế là các adap
 | ID thực thi | Khởi tạo | Input training | Target | Trạng thái |
 |---|---|---|---|---|
 | `L0-QG` | Exact Llama 3.1 8B base | `Q + G` | CoT + answer | Ba domain đã có |
-| `S1-QG2H` | Cùng exact Llama 3.1 8B base | `Q + G + D1 + D2`, P=100 | CoT + answer | Data đủ ba domain; LAW đang train |
+| `S1-QG2H` | Cùng exact Llama 3.1 8B base | `Q + G + D1 + D2`, P=100 | CoT + answer | Data đủ ba domain; training pending benchmark-first |
 
 Bảng dưới là ma trận **nghiên cứu tiếp theo/optional continuation**. Chỉ coi một row là artifact thực khi đã được ghi ở Section 0:
 
@@ -395,7 +438,7 @@ Bảng dưới là ma trận **nghiên cứu tiếp theo/optional continuation**
 |---|---|---|---|---|---|
 | `L0-QG` | Exact base → adapter hiện có | `Q + G` | CoT + answer | Baseline đã có | Đã hoàn thành |
 | `C1-GOLD` | Branch từ `L0` | `Q + G`, P=100, 0 distractor | Evidence rationale + answer | Matched continuation control | Bắt buộc |
-| `S1-QG2H` | Exact base, current execution | `Q + G + 2H`, P=100 | CoT + answer | Hard-distractor arm hiện tại | Đang thực hiện |
+| `S1-QG2H` | Exact base, current execution | `Q + G + 2H`, P=100 | CoT + answer | Hard-distractor arm hiện tại | Pending sau benchmark freeze |
 | `R1-P100-H` | Branch từ `L0` nếu làm continuation study | `Q + G + H`, P=100 | Evidence rationale + answer | Optional matched continuation | Tùy ngân sách |
 | `R2-PMIX-H` | Branch từ `L0` | P%: `Q+G+H`; (1-P)%: `Q+H` | Answer/rationale hợp lệ | Hệ thống RAFT-continuation chính | Bắt buộc |
 | `DSF` | Exact base | `Q` | Cùng answer style, không quote context | Baseline paper RAFT | Khuyến nghị, ít nhất luật |
@@ -732,7 +775,25 @@ Khuyến nghị dùng pháp luật làm development domain vì report, artifact 
 
 ---
 
-## 8. Test set và benchmark sau fine-tuning
+## 8. Benchmark suite: thiết kế trước, chạy generation sau fine-tuning
+
+### 8.0. Execution policy
+
+Benchmark được **thiết kế, kiểm thử và freeze trước** khi tiếp tục full training, nhưng model generation chỉ chạy **sau** khi mỗi run kết thúc. Không generate lại 200–1.000 câu ở mỗi checkpoint.
+
+Mỗi full run chỉ đưa hai adapter vào generator benchmark:
+
+```text
+{scenario}-{domain}-best-eval-loss
+{scenario}-{domain}-last-full-epoch
+```
+
+`eval_loss` trong training vẫn là full-sequence teacher-forced loss và chỉ dùng để giữ một candidate rẻ. Khả năng trả lời, lọc distractor và grounding được đo hậu kỳ bằng benchmark cố định. Hai candidate đều phải xuất hiện trong raw results; không bỏ candidate thua sau khi xem final test.
+
+Benchmark suite phải có hai tầng tách biệt:
+
+- **dev/calibration:** hoàn thiện normalization, parser, automated-judge thresholds và smoke inference; không dùng làm headline;
+- **sealed final test:** chỉ mở sau khi protocol/model revisions đã freeze; dùng cho bảng kết quả luận văn.
 
 ### 8.1. Test regimes
 
@@ -742,7 +803,7 @@ Mỗi domain có ba lớp:
 2. **Document-disjoint/temporal:** document/revision chưa xuất hiện trong continuation data; test khả năng đọc tri thức mới.
 3. **External benchmark:** UIT-ViQuAD/ViMedAQA/ALQAC hoặc nguồn phù hợp đã kiểm tra overlap/license.
 
-Mục tiêu 500 câu/domain; tối thiểu 300 câu/domain nếu annotation hạn chế. Có 50 dev questions/domain và stress subset 100/domain.
+Mục tiêu final test 500 câu/domain; tối thiểu 300 câu/domain nếu annotation hạn chế. Dev/calibration tối thiểu 100 câu/domain để đủ các answer type và context regimes; stress subset 100/domain có thể overlap dev nhưng không overlap final test.
 
 ### 8.2. Generator core matrix
 
@@ -807,7 +868,11 @@ Trên cùng stress subset, chạy:
 
 ### 8.5. Metrics generator/RAG
 
+- chuẩn hóa Unicode NFC, lowercase, whitespace và punctuation nhưng giữ nguyên số, đơn vị, mã điều luật, tên thuốc;
 - EM/normalized EM/token F1 cho short answer;
+- accuracy cho yes/no và exact numeric/unit accuracy cho số, ngày, liều lượng;
+- chrF++ và ROUGE-L cho abstractive answer;
+- multilingual BERTScore với model/revision được pin, không dùng `BAAI/bge-m3` làm semantic judge chính vì model này đã tham gia chọn distractor;
 - item-level precision/recall/F1 cho list;
 - claim-level precision/recall/F1 cho long answer;
 - supported-claim rate và hallucinated-claim rate;
@@ -821,6 +886,29 @@ Riêng luật/y tế phải báo:
 
 - current-validity/citation error ở luật;
 - unsupported clinical claim, unsafe personalized advice và failure-to-abstain ở y tế.
+
+Không score toàn bộ CoT bằng EM/F1. Parser phải tách final answer sau marker `Câu trả lời:`; CoT chỉ được đánh giá riêng về claim support/grounding. Trước khi freeze metric, phân loại câu hỏi tối thiểu thành `yes-no`, `numeric/date/unit`, `entity/short`, `list` và `abstractive`; báo per-type và macro-average để một loại câu hỏi không chi phối domain.
+
+### 8.5.1. Context regimes bắt buộc để đo đúng giá trị của distractor training
+
+Trên cùng `qid` và cùng output budget, chạy paired inference:
+
+```text
+G only
+G + D1 + D2
+D1 + D2 only
+retrieved top-k thực tế
+```
+
+Từ đó tính thêm:
+
+- `noise_robustness_delta = score(G+D1+D2) - score(G)`;
+- missing-gold false-answer/abstention rate;
+- gold-position sensitivity;
+- distractor-capture rate;
+- faithfulness/hallucination conditioned on gold present/absent.
+
+Đây là benchmark trực tiếp cho giả thuyết stage `Q_G_D1_D2_CoT_A`; chỉ nhìn một con `eval_loss` hoặc một context regime là không đủ.
 
 ### 8.6. Phân rã lỗi
 
@@ -877,7 +965,7 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 
 ## 10. Các phase thực thi mới
 
-### Checkpoint thực thi ngày 24/08/2026
+### Checkpoint thực thi ngày 25/08/2026
 
 | Work package | Status | Ghi chú |
 |---|---|---|
@@ -885,9 +973,12 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 | Chốt ba source dataset | `DONE` | Dùng lại cho mọi scenario tiếp theo |
 | Build `Q_G_D1_D2_CoT_A` | `DONE` | Ba dataset Hub đã materialize |
 | Full schema/retrieval/token validation | `DONE` | Ba domain pass |
-| Train LAW `Q_G_D1_D2_CoT_A` | `RUNNING` | Run full đang hoạt động trên H200 |
-| Train MEDICAL | `PENDING` | Chờ LAW/compute slot |
-| Train WIKI | `PENDING` | Chờ LAW/compute slot |
+| LAW run đầu `Q_G_D1_D2_CoT_A` | `EARLY_STOPPED / DIAGNOSTIC` | 12.000/22.500 step; loss collapse; không phải full model |
+| Preserve LAW diagnostic checkpoints | `TODO NOW` | Pin best-loss step 2.000 và last early-stop step 12.000 trước khi rotation/xóa |
+| Xây benchmark dataset + metrics | `NEXT / IN PROGRESS` | Ưu tiên hiện tại; freeze trước full training tiếp theo |
+| Train LAW full epoch | `PENDING` | Sau benchmark freeze, loss audit và dual-save smoke |
+| Train MEDICAL full epoch | `PENDING` | Sau benchmark freeze |
+| Train WIKI full epoch | `PENDING` | Sau benchmark freeze |
 | Close stage và ghi model revisions | `PENDING` | Chỉ làm sau khi đủ ba model |
 | Scenario no-gold/PMIX tiếp theo | `NOT_STARTED` | Xây lại từ ba source dataset, không từ output S1 |
 
@@ -936,6 +1027,27 @@ Các phase phía dưới vẫn là roadmap luận văn rộng hơn. Status trong
 
 **Exit:** không có final-test document trong continuation pool; protocol v2 được freeze.
 
+### Phase 2A — Xây và freeze benchmark suite — ưu tiên kế tiếp
+
+**Thời lượng:** 2–3 tuần tùy mức annotation.
+
+**Thứ tự thực thi:** làm trước khi tiếp tục LAW/MEDICAL/WIKI full training.
+
+**Công việc:**
+
+- xác định stable `qid/doc_id/chunk_id`, provenance và qrels;
+- tạo dev/calibration và sealed final test theo document group;
+- decontaminate với cả ba source dataset và mọi scenario dataset đã materialize;
+- xây bốn context regimes `G`, `G+2D`, `2D-only`, retrieved top-k;
+- freeze prompt inference không chứa reference CoT/answer;
+- viết parser tách `Suy luận` và `Câu trả lời`;
+- triển khai Vietnamese normalization và metric theo answer type;
+- triển khai correctness, groundedness, faithfulness, distractor capture và abstention;
+- human calibration cho automated metrics/judges;
+- lưu `evaluation_protocol_v2.yaml/md`, benchmark manifest và sealed checksum.
+
+**Exit:** benchmark code pass unit/smoke tests trên model nhỏ; dev usable; final-test checksum sealed; không còn quyết định metric chính dựa trên kết quả final model.
+
 ### Phase 2B — Benchmark acceptance cho L0 trước khi đốt GPU
 
 **Thời lượng:** 2–3 ngày trên dev/pilot, không dùng sealed test.  
@@ -971,7 +1083,8 @@ Các phase phía dưới vẫn là roadmap luận văn rộng hơn. Status trong
 - branch từ L0, không overwrite;
 - 100–500-example smoke;
 - 5k–10k pilot trên development domain;
-- so C1/R1/R2 trên dev oracle, hard-negative và missing-gold;
+- chỉ chạy generation smoke nhỏ sau mỗi pilot kết thúc, không generation evaluation ở mỗi checkpoint;
+- so C1/R1/R2 trên dev oracle, hard-negative và missing-gold sau pilot;
 - đo throughput/VRAM để chốt full token budget;
 - kiểm tra catastrophic forgetting ở legacy dev subset.
 
@@ -988,15 +1101,18 @@ Các phase phía dưới vẫn là roadmap luận văn rộng hơn. Status trong
 - chạy config đã freeze;
 - log W&B/run manifest;
 - checkpoint theo update;
-- dev selection theo rule;
-- inference smoke sau từng checkpoint;
+- không early stopping; chạy đủ fixed epoch/update budget;
+- không generation eval theo từng checkpoint;
+- lưu riêng `best-eval-loss` và `last-full-epoch`;
+- inference smoke và benchmark hai version sau khi full run kết thúc;
 - lưu input/output token và GPU-hours.
 
 **Exit:** mọi adapter dự kiến load được; không có run nào thiếu revision/config/trainer state.
 
 ### Phase 6 — Final test set và human gold completion
 
-**Thời lượng:** 2–3 tuần, chạy song song Phase 3–5.  
+**Thời lượng:** 2–3 tuần; work package này được kéo lên thực thi tại Phase 2A trước full training.
+
 **Công việc:**
 
 - hoàn tất tối thiểu 300, mục tiêu 500 questions/domain;
@@ -1005,7 +1121,7 @@ Các phase phía dưới vẫn là roadmap luận văn rộng hơn. Status trong
 - decontamination với toàn bộ legacy + continuation data;
 - sealed checksum.
 
-**Exit:** test không được dùng tune; gold evidence đầy đủ; agreement/error audit đạt ngưỡng.
+**Exit:** test không được dùng tune hoặc chọn giữa best/last; gold evidence đầy đủ; agreement/error audit đạt ngưỡng.
 
 ### Phase 7 — Retrieval benchmark
 
@@ -1314,12 +1430,16 @@ selected_checkpoint, dev_metrics
 - [x] Chốt IQR `MAX_LENGTH` riêng cho LAW/MEDICAL/WIKI.
 - [x] Đồng bộ right padding và QLoRA recipe qua ba domain.
 - [x] Validate đúng `DatasetDict(train/test)` preprocessing path.
+- [ ] Freeze benchmark dev/calibration, sealed test, metrics và inference protocol.
+- [ ] Tắt early stopping và smoke-test dual save `best-eval-loss`/`last-full-epoch`.
+- [ ] Preserve/pin LAW diagnostic checkpoint 2.000 và 12.000 với tên không gây hiểu nhầm.
 - [ ] LAW full training kết thúc và adapter smoke test pass.
 - [ ] MEDICAL full training kết thúc và adapter smoke test pass.
 - [ ] WIKI full training kết thúc và adapter smoke test pass.
-- [ ] Ba Hugging Face model revisions và ba W&B run IDs được ghi lại.
+- [ ] Sáu Hugging Face revisions/artifacts (`best-eval-loss` + `last-full-epoch` × ba domain) và ba W&B full-run IDs được ghi lại.
+- [ ] Cả best/last được benchmark và báo cáo; không chọn model hậu nghiệm bằng sealed test.
 - [ ] Peak VRAM, runtime, GPU-hours và selected checkpoint của ba run được ghi vào manifest.
-- [ ] Stage status đổi từ `IN_PROGRESS` sang `COMPLETED`.
+- [ ] Stage status đổi từ `PENDING` sang `COMPLETED`.
 
 ### 16.2. DoD toàn luận văn
 
@@ -1379,4 +1499,36 @@ Cách tổ chức này đáp ứng đồng thời ba mục tiêu:
 2. cô lập tác động của từng scenario tốt hơn so với chồng nhiều LoRA không kiểm soát;
 3. có đối chứng đủ sạch để bảo vệ trước hội đồng.
 
-Ưu tiên ngay là hoàn thành đủ ba adapter `Q_G_D1_D2_CoT_A`, đóng manifest của stage rồi mới chuyển sang no-gold/PMIX. Mọi scenario sau tiếp tục được xây từ ba source dataset bất biến, chốt `MAX_LENGTH` bằng phân phối prompt thực tế và qua worst-case GPU pilot trước full run. Sau đó hoàn thành các control/mixture cần thiết rồi benchmark trên test độc lập. Nếu hard-distractor hoặc PMIX không tốt hơn control, đây vẫn là kết quả khoa học hợp lệ về giới hạn của RAFT-style fine-tuning trên ba miền tiếng Việt.
+Ưu tiên ngay là xây và freeze benchmark suite trước khi đốt thêm GPU. Sau benchmark freeze, audit LAW loss collapse, tắt early stopping, chạy đủ epoch và lưu song song `best-eval-loss`/`last-full-epoch` cho cả ba domain. Generation benchmark chỉ chạy hậu kỳ trên hai artifact này, không chạy ở mỗi checkpoint. Chỉ sau khi đủ ba full run, sáu model artifacts và kết quả benchmark hiện tại mới đóng stage rồi quyết định no-gold/PMIX. Mọi scenario sau tiếp tục được xây từ ba source dataset bất biến, chốt `MAX_LENGTH` bằng phân phối prompt thực tế và qua worst-case GPU pilot trước full run. Nếu hard-distractor hoặc PMIX không tốt hơn control, đây vẫn là kết quả khoa học hợp lệ về giới hạn của RAFT-style fine-tuning trên ba miền tiếng Việt.
+
+---
+
+## 19. Session handoff — copy sang phiên làm việc mới
+
+```text
+Tôi đang làm luận văn thạc sĩ về fine-tuning RAG/RAFT tiếng Việt trên ba domain LAW, WIKI và MEDICAL. Paper chính bắt buộc là paper/2403.10131v2.pdf. Roadmap/source of truth hiện tại là docs/KE_HOACH_HOAN_THANH_LUAN_VAN_RAFT_RAG_V2.md; hãy đọc Section 0, Section 8, Phase 2A và Definition of Done trước khi làm việc.
+
+Baseline đã xác nhận là Q + golden context -> CoT + Answer (`Q_G_CoT_A`), với ba LoRA Llama 3.1 8B hiện có. Stage đang làm là Q + G + D1 + D2 -> CoT + Answer (`Q_G_D1_D2_CoT_A`, P=100), dùng hard distractors do BAAI/bge-m3 retrieve top-10 rồi bỏ G và lấy hai context hợp lệ gần nhất. Ba scenario dataset trên Hub đã build và full validation pass:
+- strongpear/law_q_g_d1_d2_cot_a_bge_m3
+- strongpear/medical_q_g_d1_d2_cot_a_bge_m3
+- strongpear/wiki_q_g_d1_d2_cot_a_bge_m3
+
+Ba source dataset bất biến cho mọi scenario sau là:
+- strongpear/law_QA_with_context_95k_samples
+- strongpear/medical_QA_with_context_120k_samples
+- strongpear/wiki_QA_with_context_150k_samples
+
+LAW full-run đầu tiên dùng W&B run fjz9kvew nhưng bị EarlyStoppingCallback dừng ở step 12.000/22.500 (epoch 0,5333). Eval loss nhảy lên khoảng 9 từ step 3–4k và grad_norm về 0 ở cuối, nên run này chỉ là artifact chẩn đoán, chưa phải model LAW hoàn chỉnh. Local còn checkpoint-2000 (best eval loss), checkpoint-11800 và checkpoint-12000. Cần preserve/pin checkpoint 2000 và 12000 trước khi checkpoint rotation/xóa. MEDICAL và WIKI chưa full train.
+
+Quyết định mới ngày 25/08/2026:
+1. Tạm để stage Q_G_D1_D2_CoT_A ở trạng thái PENDING.
+2. Việc kế tiếp là xây và freeze benchmark suite hợp lý cho ba domain, gồm dev/calibration và sealed final test, Vietnamese metrics, grounding/faithfulness, và các context regimes G-only, G+2D, 2D-only, retrieved top-k.
+3. Không generation-evaluate ở mỗi checkpoint vì quá tốn thời gian. Trong training chỉ log eval loss/health metrics và save checkpoint.
+4. Sau khi benchmark freeze, sửa training policy: bỏ early stopping, chạy đủ một epoch, lưu hai version độc lập cho mỗi domain là `best-eval-loss` và `last-full-epoch`, rồi mới benchmark hậu kỳ cả hai.
+5. Không dùng sealed test để chọn hậu nghiệm version thắng; phải báo cáo cả best và last.
+6. Trước full run phải audit loss collapse và smoke-test dual save/resume/Hugging Face revisions.
+
+Config stage hiện tại nằm ở src/scripts/training_q_g_d1_d2_cot_a_common.py và ba domain entry scripts. LAW với MAX_LENGTH=2512, batch=4, grad_acc=1 đã dùng khoảng 132/140,4 GiB H200. MEDICAL MAX_LENGTH=2814, WIKI=2873; phải GPU pilot và có thể giảm batch 4/1 -> 2/2 -> 1/4 để giữ effective batch. Không copy MAX_LENGTH giữa scenario/domain; luôn tính lại histogram + IQR trên exact prompt.
+
+Hãy tiếp tục bằng việc thiết kế/triển khai benchmark dataset và evaluation protocol, không tự ý khởi chạy lại training hoặc đánh dấu stage hoàn thành.
+```
