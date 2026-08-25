@@ -1,8 +1,10 @@
 """Fine-tune Llama 3.1 8B cho LAW: Q + G + D1 + D2 -> CoT + Answer.
 
-Prompt, tokenizer và training hyperparameters bám theo
-``LAW_Training Llama3.1_90k_samples.ipynb``. Pipeline dùng chung sẽ lọc dữ
-liệu lỗi, deduplicate, xáo trộn vị trí G/D1/D2 và tự tính MAX_LENGTH bằng IQR.
+Prompt, tokenizer, base model và LoRA bám theo
+``LAW_Training Llama3.1_90k_samples.ipynb``. Runtime dùng BF16, micro-batch 2
+và gradient accumulation 2 để ổn định hơn và giảm peak VRAM. Pipeline dùng
+chung sẽ lọc dữ liệu lỗi, deduplicate, xáo trộn vị trí G/D1/D2 và tự tính
+MAX_LENGTH bằng IQR.
 
 Smoke test CPU:
     python src/scripts/training_law_q_g_d1_d2_cot_a.py \

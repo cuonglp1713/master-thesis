@@ -1,8 +1,9 @@
 """Fine-tune Llama 3.1 8B cho MEDICAL: Q + G + D1 + D2 -> CoT + Answer.
 
-Prompt, tokenizer và training hyperparameters bám theo
-``MEDICAL_Training Llama3.1_120k_samples.ipynb``. MAX_LENGTH được tính lại từ
-dataset mới theo upper fence Q3 + 1.5*IQR; G/D1/D2 được xáo trộn deterministic.
+Prompt, tokenizer, base model và LoRA bám theo
+``MEDICAL_Training Llama3.1_120k_samples.ipynb``. Runtime ổn định/VRAM dùng
+chung giữa ba domain; MAX_LENGTH được tính lại từ dataset mới theo upper fence
+Q3 + 1.5*IQR và G/D1/D2 được xáo trộn deterministic.
 
 Smoke test CPU:
     python src/scripts/training_medical_q_g_d1_d2_cot_a.py \

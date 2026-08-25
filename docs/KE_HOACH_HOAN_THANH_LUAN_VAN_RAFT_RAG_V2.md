@@ -42,11 +42,16 @@ Artifact ledger tạm thời:
 
 | Domain | W&B run | Model repo dự kiến | Selected revision/checkpoint | Status |
 |---|---|---|---|---|
-| LAW | `fjz9kvew` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64` | local `checkpoint-2000`, `checkpoint-11800`, `checkpoint-12000`; Hub revision cần pin | Early-stopped ở epoch 0,5333; eval loss collapse; chỉ là artifact chẩn đoán |
+| LAW | `fjz9kvew` | Không dùng làm model kết quả | W&B + screenshot diagnostic; các checkpoint run lỗi sẽ bị loại | Early-stopped ở epoch 0,5333; eval loss collapse; chỉ là evidence chẩn đoán |
 | MEDICAL | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64` | `TBD` | Pending |
 | WIKI | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64` | `TBD` | Pending |
 
-Trong LAW run đầu, `checkpoint-2000` được giữ vì là best theo `eval_loss`; `checkpoint-11800` và `checkpoint-12000` là hai checkpoint gần nhất do `save_total_limit=3`. Không gọi `checkpoint-12000` là `last-full-epoch` vì run chưa đi hết epoch.
+Trong LAW run đầu, Trainer từng giữ `checkpoint-2000` vì là best theo
+`eval_loss`, cùng `checkpoint-11800` và `checkpoint-12000` là hai checkpoint
+gần nhất do `save_total_limit=3`. Không checkpoint nào được gọi là
+`last-full-epoch` vì run chưa đi hết epoch. Theo quyết định ngày 25/08/2026,
+run này không được dùng làm candidate benchmark; chỉ giữ W&B/screenshot và
+recipe lỗi làm evidence chẩn đoán trước khi chạy lại.
 
 Chỉ đổi trạng thái stage thành `COMPLETED` sau khi:
 
@@ -147,32 +152,40 @@ Con số 1.344 của LAW `Q_G_CoT_A` cũ chỉ là kết quả outlier analysis 
 |---|---|
 | Base model | `meta-llama/Llama-3.1-8B` |
 | Quantization | 4-bit NF4, double quant, compute dtype BF16 |
-| Trainer mixed precision | `fp16=True` theo script/notebook hiện tại |
+| Trainer mixed precision | `bf16=True`, `fp16=False`, `tf32=True` |
 | LoRA | `r=64`, `alpha=256`, dropout `0.1`, bias none |
 | Target modules | toàn bộ `Linear4bit`, loại `lm_head` |
+| Attention backend | SDPA mặc định; chỉ đổi khi GPU pilot xác minh backend khác |
 | Padding training | `right` cho cả ba domain |
 | Pad token | `<|finetune_right_pad_id|>` |
 | Loss | full-sequence causal LM loss, padding labels `-100` |
-| Train/eval batch | `4 / 4` |
-| Gradient accumulation | `1` — effective batch một GPU là 4 |
+| Train/eval micro-batch | `2 / 2` mỗi GPU |
+| Gradient accumulation | `2` — effective batch một GPU vẫn là 4 |
 | Gradient checkpointing | bật |
-| Learning rate | `3.6e-5` |
+| Learning rate | `2e-5` |
 | Weight decay | `0.01` |
 | Optimizer | `paged_adamw_8bit` |
 | Scheduler | cosine, warmup 100 steps |
+| Gradient clipping | `max_grad_norm=1.0` |
 | Epoch | 1 |
-| Eval/save/log | `200 / 200 / 10` steps |
+| Eval/save/log | `1.000 / 500 / 10` steps |
+| Eval memory | `prediction_loss_only=True`; không giữ logits vì chưa chạy generation metric trong training |
 | Checkpoint retention | `save_total_limit=3` |
-| Checkpoint policy mới | không early stopping; chạy đủ 1 epoch; giữ `best-eval-loss` và `last-full-epoch` |
+| Checkpoint policy mới | không early stopping; `load_best_model_at_end=False`; chạy đủ 1 epoch; giữ `best-eval-loss` và `last-full-epoch` |
+| Resume policy | rolling checkpoint local giữ model/optimizer/scheduler/RNG; không upload ở mỗi save step |
 | Document/split seed | 17 |
 
 Model output dự kiến:
 
 ```text
-strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64
-strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64
-strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64
+strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-{DOMAIN}-Instruct-r64-best-eval-loss
+strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-{DOMAIN}-Instruct-r64-last-full-epoch
 ```
+
+Thay đổi BF16/LR/batch là recipe rerun sau diagnostic LAW, áp dụng giống nhau
+cho LAW/MEDICAL/WIKI. Nó giữ effective batch bằng 4 nhưng giảm activation của
+mỗi micro-batch; vì vậy không được trộn kết quả của run LAW lỗi dùng recipe cũ
+với ba full run mới như thể cùng một training protocol.
 
 ### 0.7. Resource lesson learned từ run LAW trên H200
 
@@ -196,6 +209,13 @@ Q_G_D1_D2_CoT_A LAW hiện tại: max 2.512 token
 Với batch 4, số token tối đa mỗi micro-batch tăng từ 5.376 lên 10.048. Activation phụ thuộc mạnh vào batch length và attention backend; dataset có nhiều row hơn chủ yếu làm tăng thời gian train, không trực tiếp quyết định VRAM mỗi step.
 
 `DataCollatorForLanguageModeling` dynamic-pad theo sample dài nhất trong batch. VRAM tensor vì vậy thay đổi theo batch, nhưng CUDA caching allocator thường giữ mức reserved tại high-water mark nên `nvidia-smi/nvitop` có thể đứng ở mức cao sau khi đã gặp batch dài.
+
+W&B của run LAW lỗi còn cho thấy quanh step 3.000–4.000, train/eval loss tăng
+đột ngột, gradient norm spike lớn rồi về 0. Đây là dấu hiệu phù hợp với numerical
+hoặc optimization collapse; chỉ từ biểu đồ này chưa đủ kết luận distractor làm
+dữ liệu xấu. Rerun vì vậy chuyển từ FP16 sang BF16 trên H200, hạ LR từ `3.6e-5`
+xuống `2e-5`, giữ clipping 1.0 và tắt `logging_nan_inf_filter` để NaN/Inf không
+bị che trong log.
 
 ### 0.8. Quy tắc điều chỉnh GPU cho scenario/domain tiếp theo
 
@@ -236,6 +256,10 @@ Trước mỗi full run mới:
 - `--validate-only` phải đi qua đúng `split_dataset()` và tokenize cả train/test; test một `Dataset` đơn là chưa đủ coverage.
 - Sau tối ưu, full CPU validation quan sát peak RSS khoảng 5,7 GiB cho LAW và 9,0 GiB cho WIKI.
 - Validate-only không thay thế GPU pilot: nó kiểm tra schema/token/collator/config, không chứng minh model 8B sẽ fit VRAM.
+- Eval chỉ cần `eval_loss` phải bật `prediction_loss_only`, tránh tích lũy logits kích thước sequence × vocabulary.
+- Eval mỗi 1.000 step và save local mỗi 500 step giảm mạnh eval/upload overhead nhưng vẫn bảo đảm mọi eval step có checkpoint tương ứng.
+- Không dùng `hub_strategy=every_save`; chỉ upload hai adapter bất biến sau khi full epoch hoàn tất.
+- Hai thư mục artifact cuối có manifest riêng gồm role, global step, eval loss liên quan, recipe và SHA-256; script fail nếu `global_step != expected_total_steps` trước khi gọi bản cuối là `last-full-epoch`.
 
 ### 0.10. Quyết định benchmark-first và dual-checkpoint ngày 25/08/2026
 
@@ -251,7 +275,7 @@ Không generate toàn bộ dev set ở mỗi chu kỳ checkpoint vì chi phí in
    ```
 
 4. Việc lưu `last-full-epoch` phải diễn ra trước khi Trainer restore best weights. Không được để `load_best_model_at_end=True` khiến lệnh `save_model()` cuối ghi đè nhầm best thành last.
-5. Hai adapter được push thành hai Hugging Face revisions/tags hoặc hai repo có tên tường minh; manifest ghi global step, commit SHA, best metric và training state.
+5. Hai adapter được push thành hai Hugging Face repo có hậu tố `-best-eval-loss` và `-last-full-epoch`; manifest ghi global step, best metric, recipe và checksum.
 6. `best-eval-loss` chỉ là tên selection rule, không mặc định đồng nghĩa model QA tốt nhất. Hai phiên bản sẽ được benchmark và báo cáo song song sau training.
 7. Không dùng kết quả trên sealed final test để chọn hậu nghiệm một phiên bản rồi chỉ báo cáo phiên bản thắng. Benchmark dev/calibration được dùng hoàn thiện parser/metric; final test dùng để báo cáo cả hai.
 
@@ -273,7 +297,7 @@ Stage training `Q_G_D1_D2_CoT_A` tạm dừng ở trạng thái `PENDING`. Công
 5. triển khai Vietnamese answer metrics, groundedness/faithfulness và RAFT robustness regimes;
 6. calibration automated metrics bằng human labels, đặc biệt cho luật/y tế;
 7. freeze `evaluation_protocol_v2` và test checksum;
-8. sau đó mới sửa dual-checkpoint training policy, audit loss collapse và chạy lại full epoch.
+8. dual-checkpoint policy và stability recipe đã được sửa/smoke-test không GPU; sau benchmark freeze mới chạy GPU pilot, smoke load/push thật và full epoch.
 
 ---
 
@@ -974,7 +998,8 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 | Build `Q_G_D1_D2_CoT_A` | `DONE` | Ba dataset Hub đã materialize |
 | Full schema/retrieval/token validation | `DONE` | Ba domain pass |
 | LAW run đầu `Q_G_D1_D2_CoT_A` | `EARLY_STOPPED / DIAGNOSTIC` | 12.000/22.500 step; loss collapse; không phải full model |
-| Preserve LAW diagnostic checkpoints | `TODO NOW` | Pin best-loss step 2.000 và last early-stop step 12.000 trước khi rotation/xóa |
+| Preserve LAW diagnostic evidence | `DONE` | Giữ W&B và screenshot; không dùng checkpoint run lỗi làm model kết quả |
+| Dual-save + stability recipe trong common script | `DONE (NO-GPU SMOKE)` | Đã bỏ early stopping, thêm BF16/BS2-GA2/LR2e-5 và test best/last bằng trainer giả lập; GPU/Hub thật pending |
 | Xây benchmark dataset + metrics | `NEXT / IN PROGRESS` | Ưu tiên hiện tại; freeze trước full training tiếp theo |
 | Train LAW full epoch | `PENDING` | Sau benchmark freeze, loss audit và dual-save smoke |
 | Train MEDICAL full epoch | `PENDING` | Sau benchmark freeze |
@@ -1431,8 +1456,9 @@ selected_checkpoint, dev_metrics
 - [x] Đồng bộ right padding và QLoRA recipe qua ba domain.
 - [x] Validate đúng `DatasetDict(train/test)` preprocessing path.
 - [ ] Freeze benchmark dev/calibration, sealed test, metrics và inference protocol.
-- [ ] Tắt early stopping và smoke-test dual save `best-eval-loss`/`last-full-epoch`.
-- [ ] Preserve/pin LAW diagnostic checkpoint 2.000 và 12.000 với tên không gây hiểu nhầm.
+- [x] Tắt early stopping và no-GPU smoke-test dual save `best-eval-loss`/`last-full-epoch`.
+- [ ] GPU smoke xác minh peak VRAM, resume checkpoint và load/push thật cả hai adapter.
+- [x] Giữ W&B/screenshot LAW run lỗi làm diagnostic evidence; loại checkpoint khỏi candidate benchmark.
 - [ ] LAW full training kết thúc và adapter smoke test pass.
 - [ ] MEDICAL full training kết thúc và adapter smoke test pass.
 - [ ] WIKI full training kết thúc và adapter smoke test pass.

@@ -7,11 +7,12 @@ IQR, tokenization, QLoRA và Trainer.
 
 import argparse
 import gc
-import inspect
+import hashlib
 import json
 import math
 import os
 import random
+import shutil
 from collections import Counter
 from dataclasses import dataclass
 from functools import partial
@@ -28,6 +29,15 @@ MAX_MEMORY_MB = 40960
 SHUFFLE_SEED = 17
 IQR_MULTIPLIER = 1.5
 EOS_TOKEN = "<|end_of_text|>"
+TRAIN_BATCH_SIZE = 2
+EVAL_BATCH_SIZE = 2
+GRADIENT_ACCUMULATION_STEPS = 2
+LEARNING_RATE = 2e-5
+EVAL_STEPS = 1_000
+SAVE_STEPS = 500
+SAVE_TOTAL_LIMIT = 3
+NUM_TRAIN_EPOCHS = 1
+ATTN_IMPLEMENTATION = "sdpa"
 # SFT/causal-LM training dùng right padding. Với batched model.generate(), tạo
 # tokenizer inference riêng và chuyển sang left padding.
 TRAINING_PADDING_SIDE = "right"
@@ -138,6 +148,34 @@ def parse_args(config):
     )
     parser.add_argument("--max-memory-mb", type=int, default=MAX_MEMORY_MB)
     parser.add_argument(
+        "--train-batch-size",
+        type=int,
+        default=TRAIN_BATCH_SIZE,
+        help="Micro-batch training mỗi GPU; mặc định 2 để giảm peak VRAM.",
+    )
+    parser.add_argument(
+        "--eval-batch-size",
+        type=int,
+        default=EVAL_BATCH_SIZE,
+        help="Batch evaluation mỗi GPU; mặc định 2 để tránh peak VRAM bất ngờ.",
+    )
+    parser.add_argument(
+        "--gradient-accumulation-steps",
+        type=int,
+        default=GRADIENT_ACCUMULATION_STEPS,
+        help="Mặc định 2; cùng micro-batch 2 giữ effective batch bằng 4.",
+    )
+    parser.add_argument("--learning-rate", type=float, default=LEARNING_RATE)
+    parser.add_argument("--eval-steps", type=int, default=EVAL_STEPS)
+    parser.add_argument("--save-steps", type=int, default=SAVE_STEPS)
+    parser.add_argument("--save-total-limit", type=int, default=SAVE_TOTAL_LIMIT)
+    parser.add_argument(
+        "--attn-implementation",
+        default=ATTN_IMPLEMENTATION,
+        choices=["eager", "sdpa", "flash_attention_2"],
+        help="Mặc định SDPA; không cần cài flash-attn riêng trên PyTorch/H200.",
+    )
+    parser.add_argument(
         "--limit",
         type=int,
         default=None,
@@ -152,7 +190,10 @@ def parse_args(config):
         "--push-to-hub",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Mặc định đẩy checkpoint và adapter cuối lên Hugging Face.",
+        help=(
+            "Mặc định chỉ đẩy hai adapter cuối best-eval-loss/last-full-epoch; "
+            "rolling checkpoint chỉ lưu local để tránh upload ở mỗi save step."
+        ),
     )
     parser.add_argument(
         "--hub-private-repo",
@@ -170,11 +211,123 @@ def parse_args(config):
         default=None,
         help="Đường dẫn checkpoint Trainer nếu cần chạy tiếp.",
     )
+    parser.add_argument(
+        "--best-output-dir",
+        default=None,
+        help="Mặc định <output-dir>-best-eval-loss.",
+    )
+    parser.add_argument(
+        "--last-output-dir",
+        default=None,
+        help="Mặc định <output-dir>-last-full-epoch.",
+    )
+    parser.add_argument(
+        "--hub-best-model-id",
+        default=None,
+        help="Mặc định <hub-model-id>-best-eval-loss.",
+    )
+    parser.add_argument(
+        "--hub-last-model-id",
+        default=None,
+        help="Mặc định <hub-model-id>-last-full-epoch.",
+    )
+    parser.add_argument(
+        "--wandb-run-name",
+        default=None,
+        help="Mặc định thêm hậu tố full-epoch-bs2-ga2-bf16 vào tên domain run.",
+    )
     return parser.parse_args()
 
 
 def get_hf_token():
     return os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+
+
+def finalize_runtime_args(args, config):
+    positive_integer_fields = [
+        "train_batch_size",
+        "eval_batch_size",
+        "gradient_accumulation_steps",
+        "eval_steps",
+        "save_steps",
+        "save_total_limit",
+    ]
+    for field_name in positive_integer_fields:
+        if getattr(args, field_name) <= 0:
+            raise ValueError(f"--{field_name.replace('_', '-')} phải lớn hơn 0.")
+    if args.learning_rate <= 0:
+        raise ValueError("--learning-rate phải lớn hơn 0.")
+    if args.eval_steps % args.save_steps != 0:
+        raise ValueError(
+            "--eval-steps phải chia hết cho --save-steps để mọi best eval step "
+            "đều có checkpoint tương ứng."
+        )
+    if args.save_total_limit < 2:
+        raise ValueError(
+            "--save-total-limit phải >= 2 để giữ được best checkpoint và recent checkpoint."
+        )
+
+    args.best_output_dir = args.best_output_dir or f"{args.output_dir}-best-eval-loss"
+    args.last_output_dir = args.last_output_dir or f"{args.output_dir}-last-full-epoch"
+    args.hub_best_model_id = (
+        args.hub_best_model_id or f"{args.hub_model_id}-best-eval-loss"
+    )
+    args.hub_last_model_id = (
+        args.hub_last_model_id or f"{args.hub_model_id}-last-full-epoch"
+    )
+    args.wandb_run_name = args.wandb_run_name or (
+        f"{config.wandb_run_name}-full-epoch-"
+        f"bs{args.train_batch_size}-ga{args.gradient_accumulation_steps}-bf16"
+    )
+
+    artifact_paths = {
+        Path(args.output_dir).resolve(),
+        Path(args.best_output_dir).resolve(),
+        Path(args.last_output_dir).resolve(),
+    }
+    if len(artifact_paths) != 3:
+        raise ValueError("output-dir, best-output-dir và last-output-dir phải khác nhau.")
+    if args.hub_best_model_id == args.hub_last_model_id:
+        raise ValueError("hub-best-model-id và hub-last-model-id phải khác nhau.")
+    return args
+
+
+def validate_final_artifact_targets(args):
+    """Fail sớm để không train nhiều giờ rồi mới phát hiện đè artifact cũ."""
+    rolling_dir = Path(args.output_dir)
+    old_checkpoints = (
+        sorted(rolling_dir.glob("checkpoint-*")) if rolling_dir.is_dir() else []
+    )
+    if old_checkpoints and not args.resume_from_checkpoint:
+        preview = ", ".join(path.name for path in old_checkpoints[:3])
+        raise FileExistsError(
+            f"Rolling output còn checkpoint cũ ({preview}) nhưng không truyền "
+            "--resume-from-checkpoint. Hãy chủ động di chuyển/xóa run cũ hoặc "
+            "resume từ đúng checkpoint để tránh trộn hai run."
+        )
+    if args.resume_from_checkpoint and not Path(args.resume_from_checkpoint).is_dir():
+        raise FileNotFoundError(
+            f"Không tìm thấy --resume-from-checkpoint: {args.resume_from_checkpoint}"
+        )
+
+    for role, directory in (
+        ("best-eval-loss", args.best_output_dir),
+        ("last-full-epoch", args.last_output_dir),
+    ):
+        path = Path(directory)
+        if path.exists() and any(path.iterdir()):
+            raise FileExistsError(
+                f"Thư mục artifact {role} đã có dữ liệu: {path}. "
+                "Hãy đổi đường dẫn hoặc chủ động di chuyển/xóa bản cũ trước khi train."
+            )
+
+
+def require_hf_token_for_upload(args, token):
+    if args.push_to_hub and not token:
+        raise ValueError(
+            "--push-to-hub đang bật nhưng chưa có HF_TOKEN hoặc "
+            "HUGGING_FACE_HUB_TOKEN."
+        )
 
 
 def load_source_dataset(args, token):
@@ -560,7 +713,7 @@ def tokenize_dataset(dataset, tokenizer, max_length, config):
     return tokenize_split("dataset", dataset)
 
 
-def validate_without_gpu(dataframe, tokenizer, max_length, config):
+def validate_without_gpu(dataframe, tokenizer, max_length, args, config):
     if dataframe.empty:
         raise ValueError("Không còn record nào sau bước lọc max_length.")
     sample_frame = dataframe.iloc[: min(4, len(dataframe))][TRAINING_COLUMNS]
@@ -602,6 +755,19 @@ def validate_without_gpu(dataframe, tokenizer, max_length, config):
         f"r=64/alpha=256/dropout=0.1, max_length={max_length}, "
         "full-sequence causal LM loss."
     )
+    print(
+        "Runtime policy: "
+        f"micro-batch={args.train_batch_size}, "
+        f"gradient_accumulation={args.gradient_accumulation_steps}, "
+        "precision=bf16, "
+        f"attention={args.attn_implementation}, lr={args.learning_rate:g}, "
+        f"eval_steps={args.eval_steps}, save_steps={args.save_steps}, "
+        "early_stopping=False."
+    )
+    print(
+        "Final artifacts: "
+        f"best={args.best_output_dir}; last={args.last_output_dir}."
+    )
 
 
 def find_all_linear_names(model, bitsandbytes):
@@ -633,12 +799,14 @@ def build_qlora_model(args, tokenizer, token):
         args.model_base,
         quantization_config=quantization_config,
         device_map="auto",
+        attn_implementation=args.attn_implementation,
         max_memory={
             index: f"{args.max_memory_mb}MB" for index in range(gpu_count)
         },
         token=token,
     )
     model.config.pad_token_id = tokenizer.pad_token_id
+    model.config.use_cache = False
     model.gradient_checkpointing_enable()
     model = prepare_model_for_kbit_training(model)
 
@@ -665,37 +833,256 @@ def build_training_arguments(args):
     kwargs = {
         "output_dir": args.output_dir,
         "eval_strategy": "steps",
-        "eval_steps": 200,
+        "eval_steps": args.eval_steps,
+        # Stage này chỉ dùng eval loss để chọn checkpoint. Không giữ logits
+        # [batch, sequence, vocabulary] trong RAM/VRAM khi evaluate.
+        "prediction_loss_only": True,
         "logging_strategy": "steps",
         "save_strategy": "steps",
-        "save_steps": 200,
-        "save_total_limit": 3,
-        "per_device_train_batch_size": 4,
-        "per_device_eval_batch_size": 4,
-        "gradient_accumulation_steps": 1,
+        "save_steps": args.save_steps,
+        "save_total_limit": args.save_total_limit,
+        # Phải giữ optimizer/scheduler/RNG trong rolling checkpoint để
+        # --resume-from-checkpoint tiếp tục đúng trạng thái nếu process bị kill.
+        "save_only_model": False,
+        "per_device_train_batch_size": args.train_batch_size,
+        "per_device_eval_batch_size": args.eval_batch_size,
+        "gradient_accumulation_steps": args.gradient_accumulation_steps,
         "gradient_checkpointing": True,
-        "learning_rate": 3.6e-5,
+        "learning_rate": args.learning_rate,
         "weight_decay": 0.01,
-        "fp16": True,
+        "bf16": True,
+        "fp16": False,
+        "tf32": True,
+        "max_grad_norm": 1.0,
         "logging_steps": 10,
+        "logging_nan_inf_filter": False,
         "optim": "paged_adamw_8bit",
         "lr_scheduler_type": "cosine",
         "warmup_steps": 100,
-        "num_train_epochs": 1,
+        "num_train_epochs": NUM_TRAIN_EPOCHS,
         "metric_for_best_model": "eval_loss",
-        "load_best_model_at_end": True,
-        "hub_strategy": "every_save",
-        "push_to_hub": args.push_to_hub,
-        "hub_model_id": args.hub_model_id,
+        "greater_is_better": False,
+        "load_best_model_at_end": False,
+        "push_to_hub": False,
+        "run_name": args.wandb_run_name,
         "report_to": "wandb" if args.wandb else "none",
     }
-    if "hub_private_repo" in inspect.signature(TrainingArguments.__init__).parameters:
-        kwargs["hub_private_repo"] = args.hub_private_repo
     return TrainingArguments(**kwargs)
 
 
+def checkpoint_step(checkpoint_path):
+    suffix = Path(checkpoint_path).name.rsplit("-", maxsplit=1)[-1]
+    if not suffix.isdigit():
+        raise ValueError(f"Không đọc được global step từ checkpoint: {checkpoint_path}")
+    return int(suffix)
+
+
+def find_log_at_step(log_history, step):
+    for record in reversed(log_history):
+        if record.get("step") == step:
+            return record
+    return {}
+
+
+def find_latest_eval_log(log_history):
+    for record in reversed(log_history):
+        if "eval_loss" in record:
+            return record
+    return {}
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as file_handle:
+        for block in iter(lambda: file_handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def collect_artifact_checksums(directory):
+    checksums = {}
+    for path in sorted(Path(directory).iterdir()):
+        if path.is_file() and path.name != "artifact_manifest.json":
+            checksums[path.name] = sha256_file(path)
+    return checksums
+
+
+def copy_best_adapter_checkpoint(checkpoint_path, output_dir):
+    source = Path(checkpoint_path)
+    destination = Path(output_dir)
+    if not source.is_dir():
+        raise FileNotFoundError(f"Không tìm thấy best checkpoint: {source}")
+    destination.mkdir(parents=True, exist_ok=True)
+
+    copied_files = []
+    for path in source.iterdir():
+        if not path.is_file():
+            continue
+        if (
+            path.name.startswith("adapter_")
+            or path.name in {"README.md", "training_args.bin"}
+        ):
+            shutil.copy2(path, destination / path.name)
+            copied_files.append(path.name)
+
+    has_config = "adapter_config.json" in copied_files
+    has_weights = any(
+        name in copied_files
+        for name in ("adapter_model.safetensors", "adapter_model.bin")
+    )
+    if not has_config or not has_weights:
+        raise RuntimeError(
+            f"Checkpoint {source} không có đủ adapter_config và adapter weights."
+        )
+
+
+def write_artifact_manifest(directory, manifest):
+    directory = Path(directory)
+    manifest["sha256"] = collect_artifact_checksums(directory)
+    manifest_path = directory / "artifact_manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return manifest_path
+
+
+def save_dual_final_artifacts(trainer, tokenizer, args, config):
+    """Lưu best theo eval loss và đúng weights ở cuối full epoch."""
+    state = trainer.state
+    final_step = int(state.global_step)
+    expected_step = int(state.max_steps)
+    if final_step != expected_step:
+        raise RuntimeError(
+            "Training chưa đi hết lịch nhưng đang chuẩn bị lưu last-full-epoch: "
+            f"global_step={final_step:,}, expected={expected_step:,}."
+        )
+    if not state.best_model_checkpoint or state.best_metric is None:
+        raise RuntimeError(
+            "Trainer không ghi nhận best checkpoint/eval_loss; không thể tạo "
+            "artifact best-eval-loss."
+        )
+
+    best_step = int(
+        getattr(state, "best_global_step", None)
+        or checkpoint_step(state.best_model_checkpoint)
+    )
+    best_log = find_log_at_step(state.log_history, best_step)
+    latest_eval_log = find_latest_eval_log(state.log_history)
+    common_manifest = {
+        "domain": config.domain,
+        "scenario": "Q_G_D1_D2_CoT_A",
+        "base_model": args.model_base,
+        "dataset": args.dataset_file or args.dataset_id,
+        "max_length": args.max_length,
+        "train_batch_size_per_device": args.train_batch_size,
+        "eval_batch_size_per_device": args.eval_batch_size,
+        "gradient_accumulation_steps": args.gradient_accumulation_steps,
+        "effective_batch_size_per_device": (
+            args.train_batch_size * args.gradient_accumulation_steps
+        ),
+        "learning_rate": args.learning_rate,
+        "precision": "bf16",
+        "attention_implementation": args.attn_implementation,
+        "num_train_epochs": NUM_TRAIN_EPOCHS,
+    }
+
+    last_dir = Path(args.last_output_dir)
+    last_dir.mkdir(parents=True, exist_ok=True)
+    # load_best_model_at_end=False nên model trong RAM ở đây chính là weights
+    # sau optimizer step cuối, kể cả khi final step không trùng save_steps.
+    trainer.save_model(str(last_dir))
+    tokenizer.save_pretrained(str(last_dir))
+    last_manifest = {
+        **common_manifest,
+        "artifact_role": "last-full-epoch",
+        "global_step": final_step,
+        "expected_total_steps": expected_step,
+        "epoch": float(state.epoch),
+        "source": "in_memory_model_after_full_epoch",
+        "last_recorded_eval_step": latest_eval_log.get("step"),
+        "last_recorded_eval_loss": latest_eval_log.get("eval_loss"),
+        "hub_model_id": args.hub_last_model_id,
+    }
+    last_manifest_path = write_artifact_manifest(last_dir, last_manifest)
+
+    best_dir = Path(args.best_output_dir)
+    copy_best_adapter_checkpoint(state.best_model_checkpoint, best_dir)
+    tokenizer.save_pretrained(str(best_dir))
+    best_manifest = {
+        **common_manifest,
+        "artifact_role": "best-eval-loss",
+        "global_step": best_step,
+        "epoch": best_log.get("epoch"),
+        "metric_name": "eval_loss",
+        "eval_loss": float(state.best_metric),
+        "source_checkpoint": Path(state.best_model_checkpoint).name,
+        "hub_model_id": args.hub_best_model_id,
+    }
+    best_manifest_path = write_artifact_manifest(best_dir, best_manifest)
+
+    summary = {
+        "training_completed": True,
+        "final_global_step": final_step,
+        "expected_total_steps": expected_step,
+        "best_eval_loss": float(state.best_metric),
+        "best_global_step": best_step,
+        "best_artifact": str(best_dir.resolve()),
+        "last_artifact": str(last_dir.resolve()),
+        "best_manifest": str(best_manifest_path.resolve()),
+        "last_manifest": str(last_manifest_path.resolve()),
+    }
+    summary_path = Path(args.output_dir) / "final_artifacts.json"
+    summary_path.write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(f"Đã lưu best-eval-loss adapter: {best_dir}")
+    print(f"Đã lưu last-full-epoch adapter: {last_dir}")
+    return summary
+
+
+def upload_final_artifacts(args, token):
+    from huggingface_hub import HfApi
+
+    api = HfApi(token=token)
+    uploads = []
+    for role, directory, repo_id in (
+        ("best-eval-loss", args.best_output_dir, args.hub_best_model_id),
+        ("last-full-epoch", args.last_output_dir, args.hub_last_model_id),
+    ):
+        api.create_repo(
+            repo_id=repo_id,
+            repo_type="model",
+            private=args.hub_private_repo,
+            exist_ok=True,
+        )
+        commit = api.upload_folder(
+            repo_id=repo_id,
+            repo_type="model",
+            folder_path=directory,
+            commit_message=f"Upload {role} adapter after full-epoch training",
+        )
+        uploads.append(
+            {
+                "artifact_role": role,
+                "repo_id": repo_id,
+                "commit_oid": (
+                    str(commit.oid) if getattr(commit, "oid", None) else None
+                ),
+                "commit_url": (
+                    str(commit.commit_url)
+                    if getattr(commit, "commit_url", None)
+                    else None
+                ),
+            }
+        )
+        print(f"Đã upload {role}: https://huggingface.co/{repo_id}")
+    return uploads
+
+
 def train(args, dataset, tokenizer, token, config):
-    from transformers import EarlyStoppingCallback, Trainer
+    from transformers import Trainer
 
     tokenized_dataset = tokenize_dataset(dataset, tokenizer, args.max_length, config)
     del dataset
@@ -711,7 +1098,23 @@ def train(args, dataset, tokenizer, token, config):
         wandb.init(
             project="SUPER_CHATBOT",
             job_type="training",
-            name=config.wandb_run_name,
+            name=args.wandb_run_name,
+            config={
+                "domain": config.domain,
+                "scenario": "Q_G_D1_D2_CoT_A",
+                "dataset": args.dataset_file or args.dataset_id,
+                "max_length": args.max_length,
+                "train_batch_size": args.train_batch_size,
+                "eval_batch_size": args.eval_batch_size,
+                "gradient_accumulation_steps": args.gradient_accumulation_steps,
+                "effective_batch_size": (
+                    args.train_batch_size * args.gradient_accumulation_steps
+                ),
+                "learning_rate": args.learning_rate,
+                "precision": "bf16",
+                "attention_implementation": args.attn_implementation,
+                "early_stopping": False,
+            },
         )
 
     trainer = Trainer(
@@ -720,26 +1123,58 @@ def train(args, dataset, tokenizer, token, config):
         eval_dataset=tokenized_dataset["test"],
         args=training_args,
         data_collator=DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False),
-        callbacks=[EarlyStoppingCallback(early_stopping_patience=50)],
     )
     try:
         trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
-        trainer.save_model(args.output_dir)
-        tokenizer.save_pretrained(args.output_dir)
+        trainer.save_state()
+        artifact_summary = save_dual_final_artifacts(
+            trainer, tokenizer, args, config
+        )
         if args.push_to_hub:
-            trainer.push_to_hub(token=token)
+            artifact_summary["hub_uploads"] = upload_final_artifacts(args, token)
+            summary_path = Path(args.output_dir) / "final_artifacts.json"
+            summary_path.write_text(
+                json.dumps(artifact_summary, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        if wandb_module is not None and wandb_module.run is not None:
+            wandb_module.run.summary["best_eval_loss"] = artifact_summary[
+                "best_eval_loss"
+            ]
+            wandb_module.run.summary["best_global_step"] = artifact_summary[
+                "best_global_step"
+            ]
+            wandb_module.run.summary["final_global_step"] = artifact_summary[
+                "final_global_step"
+            ]
     finally:
         if wandb_module is not None:
             wandb_module.finish()
 
 
 def run(config):
-    args = parse_args(config)
+    args = finalize_runtime_args(parse_args(config), config)
     token = get_hf_token()
+    if not args.validate_only:
+        require_hf_token_for_upload(args, token)
+        validate_final_artifact_targets(args)
     print(f"Domain: {config.domain}")
     print(f"Dataset: {args.dataset_file or args.dataset_id}")
     print(f"Base model: {args.model_base}")
-    print(f"Output LoRA: {args.hub_model_id}")
+    print(
+        "Batch config: "
+        f"micro={args.train_batch_size}, "
+        f"gradient_accumulation={args.gradient_accumulation_steps}, "
+        "effective_per_device="
+        f"{args.train_batch_size * args.gradient_accumulation_steps}"
+    )
+    print(
+        f"Precision/attention/LR: bf16/{args.attn_implementation}/"
+        f"{args.learning_rate:g}"
+    )
+    print(f"Rolling checkpoints local: {args.output_dir}")
+    print(f"Final best local/Hub: {args.best_output_dir} -> {args.hub_best_model_id}")
+    print(f"Final last local/Hub: {args.last_output_dir} -> {args.hub_last_model_id}")
 
     source_dataset = load_source_dataset(args, token)
     validate_source_schema(source_dataset)
@@ -756,7 +1191,9 @@ def run(config):
             f"Split dự kiến: train={args.train_size:,}; eval={eval_size:,}; "
             f"total={len(dataframe):,}."
         )
-        validate_without_gpu(dataframe, tokenizer, selected_max_length, config)
+        validate_without_gpu(
+            dataframe, tokenizer, selected_max_length, args, config
+        )
         return
 
     dataset = split_dataset(dataframe, args.train_size)
