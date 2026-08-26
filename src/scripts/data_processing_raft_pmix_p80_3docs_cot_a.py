@@ -1,0 +1,626 @@
+"""Tạo dữ liệu RAFT PMIX: 80% có gold và 20% không có gold.
+
+Mỗi sample luôn có đúng ba tài liệu:
+
+    80%: Q + G  + D1 + D2 -> original CoT + original Answer
+    20%: Q + D1 + D2 + D3 -> original CoT + original Answer
+
+Nhánh 20% cố ý vẫn dùng đáp án thật như công thức RAFT gốc. Script không chèn
+câu từ chối và không báo cho model biết sample nào đã bị bỏ golden context.
+
+Script dùng chung cho LAW, MEDICAL và WIKI. G/D1/D2 được tái sử dụng từ
+feature store của stage P=100; chỉ D3 được mine thêm bằng BAAI/bge-m3.
+
+Smoke test LAW:
+    python src/scripts/data_processing_raft_pmix_p80_3docs_cot_a.py \
+        --domain law --amount 8 --corpus-amount 64 --device cpu \
+        --output-parquet /tmp/law_raft_pmix_p80_smoke.parquet
+
+Full run và push Hub:
+    HF_TOKEN=... python \
+        src/scripts/data_processing_raft_pmix_p80_3docs_cot_a.py \
+        --domain law --device cuda --push-to-hub
+"""
+
+import argparse
+import hashlib
+import os
+import re
+from dataclasses import dataclass
+
+import faiss
+import numpy as np
+from datasets import Dataset, load_dataset
+from sentence_transformers import SentenceTransformer
+
+
+EMBEDDING_MODEL = "BAAI/bge-m3"
+GOLD_PERCENT = 80
+MIX_SEED = 17
+SCENARIO = "RAFT_PMIX_P80_3DOCS_CoT_A"
+
+
+@dataclass(frozen=True)
+class DomainConfig:
+    source_dataset: str
+    source_revision: str
+    scenario_dataset: str
+    scenario_revision: str
+    benchmark_dataset: str
+    benchmark_revision: str
+    output_dataset: str
+
+
+DOMAIN_CONFIGS = {
+    "law": DomainConfig(
+        source_dataset="strongpear/law_QA_with_context_95k_samples",
+        source_revision="0e1b8a1b515e5369a0584c8e8b546bc911827f03",
+        scenario_dataset="strongpear/law_q_g_d1_d2_cot_a_bge_m3",
+        scenario_revision="d9705d3141c5305703ac86dfb00eeae00ae17ad5",
+        benchmark_dataset=(
+            "strongpear/law_QA_with_context_95k_samples_benchmark_split_v1"
+        ),
+        benchmark_revision="b2455a28d66befa200ab4030440df1515d6e81e1",
+        output_dataset="strongpear/law_raft_pmix_p80_3docs_cot_a_bge_m3",
+    ),
+    "medical": DomainConfig(
+        source_dataset="strongpear/medical_QA_with_context_120k_samples",
+        source_revision="a7194d0c7d4d559332fc204562bd1456ed0dd9f5",
+        scenario_dataset="strongpear/medical_q_g_d1_d2_cot_a_bge_m3",
+        scenario_revision="26e7815c141cccb56ae3a503097c583a460f8f35",
+        benchmark_dataset=(
+            "strongpear/medical_QA_with_context_120k_samples_benchmark_split_v1"
+        ),
+        benchmark_revision="83aabb4edeab1122730579f5453597ec5bcf0bd8",
+        output_dataset="strongpear/medical_raft_pmix_p80_3docs_cot_a_bge_m3",
+    ),
+    "wiki": DomainConfig(
+        source_dataset="strongpear/wiki_QA_with_context_150k_samples",
+        source_revision="3e4b3be1362920c444ad05c6bb6a122d1e1c98bf",
+        scenario_dataset="strongpear/wiki_q_g_d1_d2_cot_a_bge_m3",
+        scenario_revision="9cbea8bb61345603e43aa7dc0795900abf6388e7",
+        benchmark_dataset=(
+            "strongpear/wiki_QA_with_context_150k_samples_benchmark_split_v1"
+        ),
+        benchmark_revision="f360e2fd772baa64cd11415c2317caabdfb41388",
+        output_dataset="strongpear/wiki_raft_pmix_p80_3docs_cot_a_bge_m3",
+    ),
+}
+
+
+REQUIRED_SCENARIO_COLUMNS = {
+    "source_row_id",
+    "question",
+    "golden_context",
+    "distractor_1",
+    "distractor_2",
+    "CoT",
+    "answer",
+}
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description=(
+            "Tạo RAFT PMIX P80 với 3 document slots: 80% G+D1+D2, "
+            "20% D1+D2+D3, cùng original CoT+Answer."
+        )
+    )
+    parser.add_argument("--domain", choices=sorted(DOMAIN_CONFIGS), default="law")
+    parser.add_argument("--source-dataset", default=None)
+    parser.add_argument("--source-revision", default=None)
+    parser.add_argument("--source-split", default="train")
+    parser.add_argument("--scenario-dataset", default=None)
+    parser.add_argument("--scenario-revision", default=None)
+    parser.add_argument("--scenario-split", default="train")
+    parser.add_argument("--benchmark-dataset", default=None)
+    parser.add_argument("--benchmark-revision", default=None)
+    parser.add_argument("--benchmark-train-split", default="train")
+    parser.add_argument("--benchmark-test-split", default="test")
+    parser.add_argument("--output-dataset", default=None)
+    parser.add_argument("--embedding-model", default=EMBEDDING_MODEL)
+    parser.add_argument("--gold-percent", type=int, default=GOLD_PERCENT)
+    parser.add_argument("--mix-seed", type=int, default=MIX_SEED)
+    parser.add_argument(
+        "--amount",
+        type=int,
+        default=None,
+        help="Chỉ xử lý N row canonical-train đầu tiên để smoke test.",
+    )
+    parser.add_argument(
+        "--corpus-amount",
+        type=int,
+        default=None,
+        help="Chỉ dùng N source context đầu làm corpus; chỉ dành cho smoke test.",
+    )
+    parser.add_argument("--top-k", type=int, default=10)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument(
+        "--query-batch-size",
+        type=int,
+        default=512,
+        help="Số question encode/search mỗi lượt để không giữ toàn bộ query embeddings trong RAM.",
+    )
+    parser.add_argument("--max-seq-length", type=int, default=2048)
+    parser.add_argument(
+        "--device",
+        default=None,
+        help="Ví dụ cpu, cuda hoặc cuda:0. Bỏ trống để SentenceTransformer tự chọn.",
+    )
+    parser.add_argument(
+        "--index-type",
+        choices=["flat", "hnsw"],
+        default="hnsw",
+    )
+    parser.add_argument("--output-parquet", default=None)
+    parser.add_argument("--push-to-hub", action="store_true")
+    parser.add_argument(
+        "--public",
+        action="store_true",
+        help="Output Hub mặc định private.",
+    )
+
+    # Local fixtures giúp test đúng pipeline mà không ghi Hub.
+    parser.add_argument("--source-file", default=None)
+    parser.add_argument("--scenario-file", default=None)
+    parser.add_argument("--benchmark-train-file", default=None)
+    parser.add_argument("--benchmark-test-file", default=None)
+    return parser.parse_args()
+
+
+def finalize_args(args):
+    config = DOMAIN_CONFIGS[args.domain]
+    args.source_dataset = args.source_dataset or config.source_dataset
+    args.source_revision = args.source_revision or config.source_revision
+    args.scenario_dataset = args.scenario_dataset or config.scenario_dataset
+    args.scenario_revision = args.scenario_revision or config.scenario_revision
+    args.benchmark_dataset = args.benchmark_dataset or config.benchmark_dataset
+    args.benchmark_revision = args.benchmark_revision or config.benchmark_revision
+    args.output_dataset = args.output_dataset or config.output_dataset
+
+    if not 0 < args.gold_percent < 100:
+        raise ValueError("--gold-percent phải nằm trong khoảng 1..99.")
+    for name in ("top_k", "batch_size", "query_batch_size", "max_seq_length"):
+        if getattr(args, name) <= 0:
+            raise ValueError(f"--{name.replace('_', '-')} phải lớn hơn 0.")
+    if args.top_k < 4:
+        raise ValueError("--top-k phải >= 4 để tìm G cùng ba distractors.")
+    if args.amount is not None and args.amount <= 0:
+        raise ValueError("--amount phải lớn hơn 0.")
+    if args.corpus_amount is not None and args.corpus_amount <= 0:
+        raise ValueError("--corpus-amount phải lớn hơn 0.")
+    return args
+
+
+def normalize_text(text):
+    return re.sub(r"\s+", " ", str(text)).strip().casefold()
+
+
+def qa_fingerprint(question, context):
+    payload = f"{normalize_text(question)}\n{normalize_text(context)}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def stable_priority(source_row_id, seed):
+    payload = f"{seed}:{source_row_id}".encode("utf-8")
+    return hashlib.sha256(payload).digest()
+
+
+def load_parquet(path):
+    return load_dataset("parquet", data_files=str(path), split="train")
+
+
+def load_inputs(args, token):
+    if args.scenario_file:
+        scenario = load_parquet(args.scenario_file)
+    else:
+        scenario = load_dataset(
+            args.scenario_dataset,
+            split=args.scenario_split,
+            revision=args.scenario_revision,
+            token=token,
+        )
+
+    if args.benchmark_train_file:
+        canonical_train = load_parquet(args.benchmark_train_file)
+    else:
+        canonical_train = load_dataset(
+            args.benchmark_dataset,
+            split=args.benchmark_train_split,
+            revision=args.benchmark_revision,
+            token=token,
+        )
+
+    if args.benchmark_test_file:
+        canonical_test = load_parquet(args.benchmark_test_file)
+    elif args.benchmark_train_file:
+        canonical_test = None
+    else:
+        canonical_test = load_dataset(
+            args.benchmark_dataset,
+            split=args.benchmark_test_split,
+            revision=args.benchmark_revision,
+            token=token,
+        )
+
+    if args.source_file:
+        source = load_parquet(args.source_file)
+    else:
+        source = load_dataset(
+            args.source_dataset,
+            split=args.source_split,
+            revision=args.source_revision,
+            token=token,
+        )
+    return scenario, canonical_train, canonical_test, source
+
+
+def validate_scenario_schema(dataset):
+    missing = REQUIRED_SCENARIO_COLUMNS.difference(dataset.column_names)
+    if missing:
+        raise ValueError(f"Scenario dataset thiếu columns: {sorted(missing)}")
+
+
+def canonical_identity_index(dataset):
+    index = {}
+    for row in dataset:
+        source_row_id = str(row["source_row_id"])
+        fingerprint = qa_fingerprint(row["question"], row["context"])
+        previous = index.get(source_row_id)
+        if previous is not None and previous != fingerprint:
+            raise ValueError(
+                f"Canonical split có source_row_id={source_row_id} trỏ tới nhiều Q+G."
+            )
+        index[source_row_id] = fingerprint
+    return index
+
+
+def align_to_canonical_train(scenario, canonical_train, canonical_test, amount=None):
+    train_index = canonical_identity_index(canonical_train)
+    test_fingerprints = (
+        set(canonical_identity_index(canonical_test).values())
+        if canonical_test is not None
+        else set()
+    )
+
+    selected_indices = []
+    seen_ids = set()
+    identity_mismatches = 0
+    duplicate_source_ids = 0
+
+    for position, row in enumerate(scenario):
+        source_row_id = str(row["source_row_id"])
+        expected = train_index.get(source_row_id)
+        if expected is None:
+            continue
+
+        actual = qa_fingerprint(row["question"], row["golden_context"])
+        if actual != expected:
+            identity_mismatches += 1
+            continue
+        if actual in test_fingerprints:
+            raise ValueError("Leakage: scenario canonical-train row trùng Q+G với sealed test.")
+        if source_row_id in seen_ids:
+            duplicate_source_ids += 1
+            continue
+
+        seen_ids.add(source_row_id)
+        selected_indices.append(position)
+        if amount is not None and len(selected_indices) >= amount:
+            break
+
+    if identity_mismatches:
+        raise ValueError(
+            f"Có {identity_mismatches:,} scenario rows trùng source_row_id nhưng sai Q+G."
+        )
+    if duplicate_source_ids:
+        print(f"Dropped duplicate source_row_id rows: {duplicate_source_ids:,}")
+    if not selected_indices:
+        raise ValueError("Không có scenario row nào align với canonical train.")
+
+    aligned = scenario.select(selected_indices)
+    print(
+        f"Canonical alignment: {len(scenario):,} scenario rows -> "
+        f"{len(aligned):,} training rows."
+    )
+    return aligned
+
+
+def build_unique_corpus(source, corpus_amount=None):
+    contexts = []
+    seen = set()
+    limit = len(source) if corpus_amount is None else min(corpus_amount, len(source))
+
+    for position in range(limit):
+        row = source[position]
+        context = str(row.get("context", "")).strip()
+        normalized = normalize_text(context)
+        if normalized and normalized not in seen:
+            seen.add(normalized)
+            contexts.append(context)
+    if len(contexts) < 4:
+        raise ValueError("Corpus phải có ít nhất 4 unique contexts.")
+    return contexts
+
+
+def encode_texts(model, texts, batch_size, show_progress_bar):
+    embeddings = model.encode(
+        texts,
+        batch_size=batch_size,
+        show_progress_bar=show_progress_bar,
+        convert_to_numpy=True,
+        normalize_embeddings=True,
+    )
+    return np.asarray(embeddings, dtype="float32")
+
+
+def build_faiss_index(corpus_embeddings, index_type):
+    dimension = corpus_embeddings.shape[1]
+    if index_type == "flat":
+        index = faiss.IndexFlatIP(dimension)
+    else:
+        index = faiss.IndexHNSWFlat(dimension, 32, faiss.METRIC_INNER_PRODUCT)
+        index.hnsw.efConstruction = 200
+        index.hnsw.efSearch = 128
+    index.add(corpus_embeddings)
+    return index
+
+
+def contains_answer(candidate, answer):
+    normalized_answer = normalize_text(answer)
+    normalized_candidate = normalize_text(candidate)
+    return len(normalized_answer) >= 12 and normalized_answer in normalized_candidate
+
+
+def choose_d3(row, corpus_contexts, indices, scores):
+    excluded = {
+        normalize_text(row["golden_context"]),
+        normalize_text(row["distractor_1"]),
+        normalize_text(row["distractor_2"]),
+    }
+
+    for rank, (corpus_index, score) in enumerate(zip(indices, scores), start=1):
+        if int(corpus_index) < 0:
+            continue
+        candidate = corpus_contexts[int(corpus_index)]
+        normalized = normalize_text(candidate)
+        if not normalized or normalized in excluded:
+            continue
+        if contains_answer(candidate, row["answer"]):
+            continue
+        return {
+            "text": candidate,
+            "score": float(score),
+            "corpus_index": int(corpus_index),
+            "retrieval_rank": rank,
+        }
+    return None
+
+
+def retrieve_d3(scenario, corpus_contexts, model, args):
+    print(f"Embedding {len(corpus_contexts):,} unique corpus contexts...")
+    corpus_embeddings = encode_texts(
+        model, corpus_contexts, args.batch_size, show_progress_bar=True
+    )
+    index = build_faiss_index(corpus_embeddings, args.index_type)
+
+    results = [None] * len(scenario)
+    for start in range(0, len(scenario), args.query_batch_size):
+        end = min(start + args.query_batch_size, len(scenario))
+        batch = scenario[start:end]
+        question_embeddings = encode_texts(
+            model,
+            batch["question"],
+            args.batch_size,
+            show_progress_bar=False,
+        )
+        scores, indices = index.search(question_embeddings, args.top_k)
+
+        for offset in range(end - start):
+            row = {column: batch[column][offset] for column in batch}
+            results[start + offset] = choose_d3(
+                row,
+                corpus_contexts,
+                indices[offset],
+                scores[offset],
+            )
+        print(f"D3 retrieval progress: {end:,}/{len(scenario):,}")
+    return results
+
+
+def select_no_gold_positions(scenario, d3_results, gold_percent, seed):
+    no_gold_count = round(len(scenario) * (100 - gold_percent) / 100)
+    eligible = [position for position, result in enumerate(d3_results) if result]
+    if len(eligible) < no_gold_count:
+        raise ValueError(
+            f"Cần {no_gold_count:,} no-gold rows nhưng chỉ {len(eligible):,} rows có D3 hợp lệ."
+        )
+
+    eligible.sort(
+        key=lambda position: stable_priority(scenario[position]["source_row_id"], seed)
+    )
+    return set(eligible[:no_gold_count])
+
+
+def combine_documents(documents):
+    return "\n\n".join(
+        f"[Tài liệu {position}]\n{document}"
+        for position, document in enumerate(documents, start=1)
+    )
+
+
+def materialize_pmix(scenario, d3_results, no_gold_positions, args):
+    output_rows = []
+    for position, row in enumerate(scenario):
+        has_gold = position not in no_gold_positions
+        d3 = d3_results[position] if not has_gold else None
+
+        if has_gold:
+            documents = [
+                row["golden_context"],
+                row["distractor_1"],
+                row["distractor_2"],
+            ]
+            document_order = "G,D1,D2"
+        else:
+            if d3 is None:
+                raise AssertionError("No-gold row không có D3.")
+            documents = [row["distractor_1"], row["distractor_2"], d3["text"]]
+            document_order = "D1,D2,D3"
+
+        output_rows.append(
+            {
+                "source_row_id": row["source_row_id"],
+                "question": row["question"],
+                "golden_context": row["golden_context"],
+                "distractor_1": row["distractor_1"],
+                "distractor_2": row["distractor_2"],
+                "distractor_3": d3["text"] if d3 else None,
+                "context": combine_documents(documents),
+                # RAFT no-gold vẫn dùng đúng A*; không từ chối và không rewrite.
+                "CoT": row["CoT"],
+                "answer": row["answer"],
+                "has_gold": has_gold,
+                "gold_percent": args.gold_percent,
+                "document_count": 3,
+                "document_order": document_order,
+                "target_unchanged_from_source": True,
+                "target_may_reference_removed_gold": not has_gold,
+                "distractor_1_score": row.get("distractor_1_score"),
+                "distractor_2_score": row.get("distractor_2_score"),
+                "distractor_3_score": d3["score"] if d3 else None,
+                "distractor_1_corpus_index": row.get("distractor_1_corpus_index"),
+                "distractor_2_corpus_index": row.get("distractor_2_corpus_index"),
+                "distractor_3_corpus_index": d3["corpus_index"] if d3 else None,
+                "distractor_1_retrieval_rank": row.get("distractor_1_retrieval_rank"),
+                "distractor_2_retrieval_rank": row.get("distractor_2_retrieval_rank"),
+                "distractor_3_retrieval_rank": d3["retrieval_rank"] if d3 else None,
+                "retrieval_model": args.embedding_model,
+                "retrieval_top_k": args.top_k,
+                "mix_seed": args.mix_seed,
+                "scenario": SCENARIO,
+                "source_scenario_dataset": args.scenario_dataset,
+                "source_scenario_revision": args.scenario_revision,
+                "source_corpus_dataset": args.source_dataset,
+                "source_corpus_revision": args.source_revision,
+                "canonical_benchmark_dataset": args.benchmark_dataset,
+                "canonical_benchmark_revision": args.benchmark_revision,
+            }
+        )
+    return Dataset.from_list(output_rows)
+
+
+def validate_output(dataset, args):
+    expected_no_gold = round(len(dataset) * (100 - args.gold_percent) / 100)
+    actual_no_gold = sum(not value for value in dataset["has_gold"])
+    if actual_no_gold != expected_no_gold:
+        raise AssertionError(
+            f"Sai PMIX ratio: expected no-gold={expected_no_gold}, actual={actual_no_gold}."
+        )
+
+    seen_ids = set()
+    for row in dataset:
+        source_row_id = str(row["source_row_id"])
+        if source_row_id in seen_ids:
+            raise AssertionError(f"Trùng source_row_id trong output: {source_row_id}")
+        seen_ids.add(source_row_id)
+
+        if row["CoT"] is None or not str(row["CoT"]).strip():
+            raise AssertionError("Output có CoT rỗng.")
+        if row["answer"] is None or not str(row["answer"]).strip():
+            raise AssertionError("Output có answer rỗng.")
+
+        if row["has_gold"]:
+            documents = [
+                row["golden_context"],
+                row["distractor_1"],
+                row["distractor_2"],
+            ]
+            if row["distractor_3"] is not None:
+                raise AssertionError("Gold-present row không được materialize D3.")
+        else:
+            documents = [
+                row["distractor_1"],
+                row["distractor_2"],
+                row["distractor_3"],
+            ]
+            if normalize_text(row["golden_context"]) in {
+                normalize_text(document) for document in documents
+            }:
+                raise AssertionError("No-gold row vẫn chứa golden document.")
+
+        normalized_documents = [normalize_text(document) for document in documents]
+        if len(set(normalized_documents)) != 3:
+            raise AssertionError("Một output row có document trùng nhau.")
+        if row["context"] != combine_documents(documents):
+            raise AssertionError("Cột context không khớp ba document thành phần.")
+
+    print(
+        f"Output validation: PASS; total={len(dataset):,}, "
+        f"gold={len(dataset) - actual_no_gold:,}, no_gold={actual_no_gold:,}."
+    )
+
+
+def main():
+    args = finalize_args(parse_args())
+    token = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_HUB_TOKEN")
+
+    print(f"Domain: {args.domain.upper()}")
+    print(f"Scenario source: {args.scenario_file or args.scenario_dataset}")
+    print(f"Canonical split: {args.benchmark_train_file or args.benchmark_dataset}")
+    print(f"Corpus source: {args.source_file or args.source_dataset}")
+    print(
+        f"PMIX: {args.gold_percent}% G+D1+D2 / "
+        f"{100 - args.gold_percent}% D1+D2+D3 -> original CoT+Answer"
+    )
+
+    scenario, canonical_train, canonical_test, source = load_inputs(args, token)
+    validate_scenario_schema(scenario)
+    scenario = align_to_canonical_train(
+        scenario,
+        canonical_train,
+        canonical_test,
+        amount=args.amount,
+    )
+    corpus_contexts = build_unique_corpus(source, args.corpus_amount)
+    print(f"Unique corpus contexts: {len(corpus_contexts):,}")
+
+    print(f"Loading embedding model: {args.embedding_model}")
+    model = SentenceTransformer(args.embedding_model, device=args.device)
+    model.max_seq_length = args.max_seq_length
+    d3_results = retrieve_d3(scenario, corpus_contexts, model, args)
+    d3_available = sum(result is not None for result in d3_results)
+    print(f"Rows with a valid D3 in top-{args.top_k}: {d3_available:,}/{len(scenario):,}")
+
+    no_gold_positions = select_no_gold_positions(
+        scenario,
+        d3_results,
+        args.gold_percent,
+        args.mix_seed,
+    )
+    output = materialize_pmix(scenario, d3_results, no_gold_positions, args)
+    validate_output(output, args)
+    print(output)
+    print(
+        output.select_columns(
+            ["source_row_id", "question", "has_gold", "document_order", "answer"]
+        ).select(range(min(5, len(output))))
+    )
+
+    if args.output_parquet:
+        output.to_parquet(args.output_parquet)
+        print(f"Saved local output: {args.output_parquet}")
+
+    if args.push_to_hub:
+        output.push_to_hub(
+            args.output_dataset,
+            private=not args.public,
+            token=token,
+        )
+        print(f"Pushed dataset: {args.output_dataset}")
+    else:
+        print("Dry run only. Add --push-to-hub to upload the dataset.")
+
+
+if __name__ == "__main__":
+    main()

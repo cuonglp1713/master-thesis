@@ -4,9 +4,9 @@
 
 **Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)
 
-**Ngày cập nhật:** 25/08/2026
+**Ngày cập nhật:** 26/08/2026
 
-**Trạng thái hiện tại:** stage `Q_G_D1_D2_CoT_A` tạm `PENDING`; data processing/validation đã xong cho ba miền, LAW có một run early-stopped chưa đạt full epoch, MEDICAL/WIKI chưa train; ưu tiên kế tiếp là xây và freeze benchmark suite
+**Trạng thái hiện tại:** stage `Q_G_D1_D2_CoT_A` vẫn `PENDING` ở cấp ba miền; LAW đã chạy đủ một epoch bằng recipe ổn định và upload đủ hai artifact, MEDICAL/WIKI đang chờ hoàn tất; benchmark split v1 đã freeze; data builder dùng chung cho scenario kế tiếp `PMIX-P80` đã qua LAW smoke test thật
 
 **Lý do có V2:** theo dõi lần lượt các scenario retrieval-aware từ baseline `Q_G_CoT_A`, sau đó benchmark và hoàn thành luận văn
 
@@ -30,35 +30,34 @@ Question + Golden context + 2 hard distractors -> CoT + Answer
 
 Đây là nhánh **gold-always-present**, tương ứng `P=100` trong ký hiệu RAFT-style. Stage này đã đưa hard distractors vào training nhưng **chưa** bao gồm nhánh `(1-P)%` không có golden context. Vì vậy không được gọi riêng stage này là full RAFT/PMIX.
 
-**Trạng thái tổng của stage: `PENDING — BENCHMARK_FIRST, TRAINING_NOT_COMPLETE`.**
+**Trạng thái tổng của stage: `PENDING — LAW_DONE, MEDICAL/WIKI_NOT_VERIFIED`.**
 
 | Domain | Dataset scenario trên Hub | Data processing | Training script | Full model |
 |---|---|---|---|---|
-| LAW | `strongpear/law_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Run đầu dừng ở 12.000/22.500 step; chưa phải full model |
-| MEDICAL | `strongpear/medical_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Pending sau benchmark freeze |
-| WIKI | `strongpear/wiki_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Pending sau benchmark freeze |
+| LAW | `strongpear/law_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | **Hoàn thành 22.250/22.250 step; artifact đã upload** |
+| MEDICAL | `strongpear/medical_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Đang chờ full run/verification |
+| WIKI | `strongpear/wiki_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Đang chờ full run/verification |
 
 Ba training wrapper vẫn đọc đúng scenario dataset `*_q_g_d1_d2_cot_a_bge_m3`,
 nhưng repo này chỉ là feature store cung cấp D1/D2. Canonical benchmark
 `[train]` mới là split authority: trainer whitelist chính xác theo
 `source_row_id` và normalized Q+G, audit không giao với canonical `[test]`, rồi
-mới cleaning, IQR và chia train/eval nội bộ. Không chạy full training trước khi
-ba canonical benchmark repo được push, pin revision và kiểm tra alignment.
+mới cleaning, IQR và chia train/eval nội bộ. Ba canonical benchmark repo đã
+được push, pin revision và kiểm tra alignment trước LAW full run.
 
 Artifact ledger tạm thời:
 
-| Domain | W&B run | Model repo dự kiến | Selected revision/checkpoint | Status |
+| Domain | W&B run | Model repo/artifact | Selected revision/checkpoint | Status |
 |---|---|---|---|---|
-| LAW | `fjz9kvew` | Không dùng làm model kết quả | W&B + screenshot diagnostic; các checkpoint run lỗi sẽ bị loại | Early-stopped ở epoch 0,5333; eval loss collapse; chỉ là evidence chẩn đoán |
+| LAW full | `rzji3u4k` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64-{best-eval-loss,last-full-epoch}` | Cả hai ở step 22.250; Hub commit SHA cần pin | Full epoch; `best_eval_loss=0,56649`; upload thành công |
+| LAW diagnostic | `fjz9kvew` | Không dùng làm model kết quả | W&B + screenshot diagnostic | Early-stopped ở epoch 0,5333; chỉ là evidence chẩn đoán |
 | MEDICAL | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64` | `TBD` | Pending |
 | WIKI | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64` | `TBD` | Pending |
 
-Trong LAW run đầu, Trainer từng giữ `checkpoint-2000` vì là best theo
-`eval_loss`, cùng `checkpoint-11800` và `checkpoint-12000` là hai checkpoint
-gần nhất do `save_total_limit=3`. Không checkpoint nào được gọi là
-`last-full-epoch` vì run chưa đi hết epoch. Theo quyết định ngày 25/08/2026,
-run này không được dùng làm candidate benchmark; chỉ giữ W&B/screenshot và
-recipe lỗi làm evidence chẩn đoán trước khi chạy lại.
+LAW diagnostic cũ từng giữ `checkpoint-2000`, `checkpoint-11800` và
+`checkpoint-12000`, nhưng không checkpoint nào là `last-full-epoch`. Run đó
+không được dùng làm candidate benchmark. Full run mới là nguồn artifact hợp lệ;
+screenshot nằm tại `src/screen_shot/q_g_d1_d2_cot_a/law/`.
 
 Chỉ đổi trạng thái stage thành `COMPLETED` sau khi:
 
@@ -71,7 +70,9 @@ Chỉ đổi trạng thái stage thành `COMPLETED` sau khi:
 
 ### 0.2. Ba source dataset bất biến cho các scenario tiếp theo
 
-Mọi scenario LAW/MEDICAL/WIKI tiếp theo phải bắt đầu lại từ đúng source dataset của domain, không chain từ output đã materialize của scenario trước:
+Mọi scenario LAW/MEDICAL/WIKI tiếp theo phải dùng đúng source dataset của
+domain làm semantic source of truth; không lấy text/label đã biến đổi của một
+scenario trước làm ground truth mới:
 
 ```text
 LAW     : strongpear/law_QA_with_context_95k_samples
@@ -83,10 +84,16 @@ Quy tắc provenance:
 
 ```text
 source dataset bất biến
+    + retrieval feature store được pin (nếu tái sử dụng G/D1/D2)
     -> scenario builder + scenario config + seed
     -> scenario dataset riêng
     -> model adapter riêng
 ```
+
+Được phép tái sử dụng retrieval artifact đã kiểm định như D1/D2 để tránh embed
+lại corpus, nhưng builder phải join về canonical source ID, pin exact revision
+và giữ answer/CoT từ source. Đây là reuse feature/provenance, không phải chain
+label giữa hai scenario.
 
 Tên `95k/120k/150k` là quy ước nhận diện dataset, không phải assertion rằng số row sau clean phải đúng tuyệt đối bằng con số trong tên. Mọi báo cáo phải dùng số row thực tế trong manifest.
 
@@ -156,7 +163,7 @@ Không copy `MAX_LENGTH` từ notebook, domain hoặc scenario cũ. Quy trình c
 
 Con số 1.344 của LAW `Q_G_CoT_A` cũ chỉ là kết quả outlier analysis của prompt ngắn hơn. Nó không phải hằng số của Llama 3.1 hoặc tiếng Việt. Với `Q_G_D1_D2_CoT_A`, LAW tăng lên 2.512; MEDICAL và WIKI còn có ngưỡng khác.
 
-### 0.6. Training recipe hiện được freeze trong stage
+### 0.6. Training recipe `QG2H-QLoRA-v1` đã freeze trong stage
 
 Để so sánh ba domain trong cùng stage, giữ chung phần training semantics; chỉ domain prompt, dataset, split và `MAX_LENGTH` được phép khác theo dữ liệu:
 
@@ -191,7 +198,7 @@ Con số 1.344 của LAW `Q_G_CoT_A` cũ chỉ là kết quả outlier analysis 
 | Revision policy | pin exact SHA của base model, scenario dataset và canonical benchmark dataset |
 | Numerical guard | dừng ngay khi loss/eval_loss/grad_norm là NaN hoặc Inf |
 
-Model output dự kiến:
+Tên model output đã chốt:
 
 ```text
 strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-{DOMAIN}-Instruct-r64-best-eval-loss
@@ -202,6 +209,32 @@ Thay đổi BF16/LR/batch là recipe rerun sau diagnostic LAW, áp dụng giốn
 cho LAW/MEDICAL/WIKI. Nó giữ effective batch bằng 4 nhưng giảm activation của
 mỗi micro-batch; vì vậy không được trộn kết quả của run LAW lỗi dùng recipe cũ
 với ba full run mới như thể cùng một training protocol.
+
+**Freeze rule ngày 26/08/2026:** LAW full run đã xác nhận recipe này hoạt động
+ổn định. MEDICAL và WIKI phải giữ nguyên base revision, QLoRA, BF16, effective
+batch, optimizer, LR, scheduler, loss, padding và checkpoint policy. Chỉ các
+tham số phụ thuộc dữ liệu (`dataset/revision`, prompt theo domain,
+`MAX_LENGTH`, train/eval size) được khác. Chỉ hạ micro-batch `2 -> 1` và tăng
+gradient accumulation `2 -> 4` nếu worst-case GPU pilot bắt buộc; mọi override
+phải được ghi trong artifact manifest.
+
+### 0.6.1. Xác nhận thực nghiệm LAW full run
+
+Run `rzji3u4k` là validation thực tế đầu tiên của `QG2H-QLoRA-v1`:
+
+- hoàn thành đúng `22.250/22.250` optimizer steps và `epoch=1`;
+- `eval_loss` giảm đều, không lặp lại cú nhảy/collapse của diagnostic run;
+- `best_eval_loss=0,56649` tại step `22.250`;
+- W&B summary ghi `train_loss=0,6453`, runtime khoảng `37.490` giây
+  (xấp xỉ 10 giờ 25 phút), `2,374` samples/s và `0,593` steps/s;
+- train loss giảm tự nhiên, gradient norm hữu hạn xuyên suốt biểu đồ;
+- cả `best-eval-loss` và `last-full-epoch` đã được lưu và upload.
+
+Trong riêng run này, best checkpoint trùng final checkpoint vì eval loss tốt
+nhất nằm ở step cuối. Hai repo vẫn được giữ riêng để protocol artifact nhất
+quán giữa các domain. Kết quả này chốt **độ ổn định của training recipe trên
+LAW**, chưa tự nó chứng minh chất lượng QA/RAG; kết luận chất lượng phải chờ
+generation benchmark trên sealed test.
 
 ### 0.7. Resource lesson learned từ run LAW trên H200
 
@@ -295,16 +328,18 @@ Không generate toàn bộ dev set ở mỗi chu kỳ checkpoint vì chi phí in
 6. `best-eval-loss` chỉ là tên selection rule, không mặc định đồng nghĩa model QA tốt nhất. Hai phiên bản sẽ được benchmark và báo cáo song song sau training.
 7. Không dùng kết quả trên sealed final test để chọn hậu nghiệm một phiên bản rồi chỉ báo cáo phiên bản thắng. Benchmark dev/calibration được dùng hoàn thiện parser/metric; final test dùng để báo cáo cả hai.
 
-Trước full run kế tiếp phải smoke-test cơ chế dual-save trên run nhỏ để chứng minh:
+LAW full run đã chứng minh final-step guard và dual-upload hoạt động. Trước khi
+đóng artifact ledger vẫn phải smoke-load từ Hub và xác nhận manifest/checksum:
 
 - local rolling checkpoint resume được;
 - best và last có checksum khác nhau khi weights khác nhau;
 - load được cả hai revision từ Hub;
 - `last-full-epoch` thực sự có `global_step == expected_total_steps`.
 
-### 0.11. Next work package: xây và freeze benchmark suite
+### 0.11. Work package song song: hoàn thiện benchmark suite
 
-Stage training `Q_G_D1_D2_CoT_A` tạm dừng ở trạng thái `PENDING`. Công việc ưu tiên ngay không phải train MEDICAL/WIKI mà là:
+Canonical membership/provenance đã freeze, nên MEDICAL/WIKI có thể tiếp tục
+train bằng recipe LAW trong khi benchmark evaluator được hoàn thiện song song:
 
 1. chốt benchmark schema và provenance;
 2. xây dev/calibration split và sealed final-test split cho LAW/WIKI/MEDICAL;
@@ -313,9 +348,9 @@ Stage training `Q_G_D1_D2_CoT_A` tạm dừng ở trạng thái `PENDING`. Công
 5. triển khai Vietnamese answer metrics, groundedness/faithfulness và RAFT robustness regimes;
 6. calibration automated metrics bằng human labels, đặc biệt cho luật/y tế;
 7. freeze `evaluation_protocol_v2` và test checksum;
-8. dual-checkpoint policy và stability recipe đã được sửa/smoke-test không GPU; sau benchmark freeze mới chạy GPU pilot, smoke load/push thật và full epoch.
+8. pin/smoke-load hai LAW artifacts, sau đó áp dụng cùng artifact validation cho MEDICAL/WIKI.
 
-### 0.12. Benchmark train/test split v1 — dry-run hoàn thành, chưa freeze
+### 0.12. Benchmark train/test split v1 — đã materialize và freeze membership
 
 Ba source dataset ban đầu trên Hub chỉ có split `train`. Tuy nhiên ba baseline
 `Q_G_CoT_A` trước đây đã materialize các dataset `golden_*` với split row-level
@@ -410,6 +445,144 @@ canonical test đều 1.000 row và không leakage. Canonical repo không chứa
 vì vậy trainer vẫn phải join/whitelist scenario `_bge_m3`; không được dùng
 canonical train đơn lẻ làm input cho scenario `Q+G+D1+D2`.
 
+### 0.13. Scenario training tiếp theo đã chốt: `S2-PMIX80-3DOCS`
+
+Sau `S1-QG2H` (`P=100`), checkpoint family kế tiếp là RAFT golden-mixture với
+`P=80`, train độc lập từ **cùng exact Llama 3.1 8B base**:
+
+| Nhánh trong một dataset PMIX | Tỷ lệ | Input | Target |
+|---|---:|---|---|
+| Gold-present | 80% | `Q + G + D1 + D2` | cùng `CoT + Answer` |
+| Gold-absent | 20% | `Q + D1 + D2 + D3` | cùng `CoT + Answer` |
+
+Tên scenario chuẩn: `RAFT_PMIX_P80_3DOCS_CoT_A`; tên ngắn trong bảng kết quả:
+`S2-PMIX80-3DOCS`. `P=80` là **replication-style default được đăng ký trước**,
+không phải tuyên bố tối ưu cho tiếng Việt. Section 4.4 của paper RAFT cho thấy
+tỷ lệ tối ưu thay đổi theo dataset; nếu còn ngân sách, chỉ sweep thêm
+`P={40,60}` trên LAW/dev sau khi P80 đã hoàn thành. `S1` hiện có chính là
+control `P=100`, nên không cần train lại control chỉ để làm sweep.
+
+#### Vì sao no-gold cần `D3`?
+
+Current arm luôn có ba document slots: `G+D1+D2`. Công thức RAFT giữ tổng số
+documents `k` ổn định: khi bỏ golden document phải bù bằng một distractor. Vì
+vậy nhánh no-gold chính dùng `D1+D2+D3`, không dùng `D1+D2`. Nếu chỉ xóa G,
+thí nghiệm đồng thời thay đổi `P`, số document, token length và mức noise;
+contrast với P100 sẽ yếu hơn. `Q+D1+D2` có thể giữ làm ablation rẻ, không phải
+main PMIX checkpoint.
+
+#### Phase A — materialize dataset PMIX
+
+1. Canonical `[train]` v1 tiếp tục là split authority; tuyệt đối không dùng
+   1.000 sealed test rows để chọn P, mine D3 hoặc clean training data.
+2. Tái sử dụng exact revision của ba feature store `_q_g_d1_d2_cot_a_bge_m3`
+   cho `G/D1/D2` và provenance; không embed/mine lại hai distractor đã có.
+3. Mine thêm `D3` bằng cùng `BAAI/bge-m3`, corpus và top-10 policy. Chọn
+   candidate gần nhất còn lại sau khi loại G, D1, D2, near-duplicate, answer
+   leakage và supporting evidence. Nếu rank gần nhất quá dài, chỉ được chọn
+   candidate kế tiếp trong top-10 theo rule token-budget đã khai báo và phải
+   lưu rank/score thật. Nếu không còn D3 hợp lệ trong top-10, gắn cờ
+   `d3_unavailable`; chọn 20% no-gold deterministically trong tập D3-eligible
+   thay vì chèn random negative hoặc silently mở rộng retrieval depth.
+4. Gán `has_gold` bằng stable hash của `source_row_id`/`benchmark_id` với seed
+   17. Mỗi QA chỉ sinh **một** training view: 80% gold-present hoặc 20%
+   gold-absent. Không nối cả hai view làm dataset lớn hơn, nhờ đó giữ row count,
+   epoch và optimizer-update budget gần P100.
+5. Tái dùng deterministic document permutation. Với gold-present, vị trí G
+   phải cân bằng; với gold-absent, hoán vị D1/D2/D3 nhưng vẫn lưu source rank.
+6. Lưu tối thiểu `scenario`, `P`, `has_gold`, `document_count=3`, IDs/text/rank/
+   score của G/D1/D2/D3, context order, source revision, builder version và
+   seed. Hub repo đề xuất:
+
+   ```text
+   strongpear/{law|medical|wiki}_raft_pmix_p80_3docs_cot_a_bge_m3
+   ```
+
+7. Audit bắt buộc: tỷ lệ 80/20 theo row và domain; không trùng document; không
+   sealed-test leakage; không false negative D3 trên stratified sample; mọi
+   no-gold row thật sự không chứa G/supporting span; output row count không bị
+   nhân đôi.
+
+#### Phase B — target, length và training
+
+- Để tái lập đúng phép biến đổi input của RAFT và cô lập tác động của `P`, main
+  PMIX giữ nguyên `CoT + Answer` của cùng QA, kể cả no-gold rows. Không âm thầm
+  rewrite target giữa hai arm.
+- Không chèn câu “context không có giá trị”, không yêu cầu từ chối và không
+  thêm marker `has_gold` vào prompt. Ở 20% no-gold, teacher-forced loss vẫn so
+  với đáp án thật `A*`; chính tín hiệu này buộc model học/memorize tri thức miền
+  thay vì chỉ sao chép distractor.
+- Hệ quả cần ghi rõ: một số CoT gốc có thể quote/cite G dù G đã bị bỏ khỏi
+  input. Builder phải gắn cờ `target_quote_absent_from_input`; benchmark phải
+  đo unsupported citation/hallucination. Nếu muốn no-gold target không citation
+  hoặc target “không đủ bằng chứng”, đó là scenario safety riêng, không gọi là
+  main RAFT-PMIX.
+- Dựng full prompt rồi tính lại histogram, Q1/median/Q3/IQR và `MAX_LENGTH`
+  riêng cho từng domain. Ba document slots giống nhau không bảo đảm token
+  distribution giống P100 vì D3 có thể dài hơn G.
+- Reconstruct và ưu tiên dùng đúng train/eval IDs của S1. Nếu D3 làm một row
+  không còn hợp lệ, phải ghi danh sách mismatch và lý do; không tự refill ngẫu
+  nhiên mà không lưu provenance.
+- Chạy `--validate-only`, worst-case GPU pilot và inference-format smoke test
+  trước full run.
+- Clone nguyên recipe `QG2H-QLoRA-v1`: exact base revision, QLoRA r64,
+  BF16, right padding, full-sequence loss, effective batch 4, LR `2e-5`, một
+  epoch, không early stopping, dual-save. Chỉ `MAX_LENGTH`/data size được tính
+  lại; nếu phải đổi micro-batch vì VRAM thì giữ effective batch và ghi manifest.
+- Train adapter mới từ base, **không** load/chồng adapter P100. Output vẫn gồm
+  `best-eval-loss` và `last-full-epoch`.
+
+Data-processing script dùng chung đã triển khai:
+
+```text
+src/scripts/data_processing_raft_pmix_p80_3docs_cot_a.py --domain {law|medical|wiki}
+```
+
+Training script sẽ triển khai sau khi full dataset đã materialize/audit:
+
+```text
+training_raft_pmix_p80_3docs_cot_a_common.py
+training_{domain}_raft_pmix_p80_3docs_cot_a.py
+```
+
+Script pin exact revisions của source corpus, P100 feature store và canonical
+benchmark split; chỉ mine D3, giữ nguyên CoT/answer và ghi `has_gold` làm
+metadata audit nhưng không đưa vào `context`.
+
+LAW smoke test thật ngày 26/08/2026:
+
+- input scenario `95.280` row; align lấy 10 canonical-train rows;
+- corpus smoke 64 unique contexts, exact `BAAI/bge-m3`, flat index;
+- `10/10` rows có D3 hợp lệ trong top-10;
+- output đúng `8 gold / 2 no-gold`, 3 documents mỗi row;
+- hai no-gold rows không chứa G trong ba document và vẫn giữ nguyên đáp án thật;
+- parquet `/tmp/law_raft_pmix_p80_smoke.parquet` tạo thành công;
+- unit tests PMIX `3/3` pass; regression training tests `4/4` pass.
+
+#### Phase C — contrast và exit criteria
+
+Primary contrast trên cùng benchmark IDs:
+
+```text
+S1-P100-3DOCS  vs  S2-PMIX80-3DOCS
+```
+
+Chấm riêng ít nhất bốn view: oracle `G`, hard-noise `G+2D`, missing-gold
+`3D-only`, và retrieved top-k. Báo answer correctness cùng groundedness/
+unsupported-answer rate, đặc biệt ở LAW/MEDICAL. PMIX chỉ được coi là
+hoàn thành khi ba domain có dataset manifest, full validation, hai loadable
+artifacts, Hub commit SHA và kết quả benchmark cùng protocol. Không dùng
+sealed test để quyết định đổi P sau khi xem kết quả.
+
+Thứ tự thực thi trong lúc MEDICAL/WIKI S1 đang train:
+
+1. pin LAW Hub revisions và smoke-load hai adapter;
+2. hoàn thiện benchmark prompt/parser/metrics trên dev/calibration;
+3. builder PMIX + sample LAW đã pass; review schema/command trước full run;
+4. materialize + audit full PMIX cho ba domain;
+5. chỉ khởi chạy S2 full training sau khi S1 đủ ba domain và protocol benchmark
+   đã freeze.
+
 ---
 
 ## 1. Điều chỉnh quan trọng sau thông tin mới
@@ -444,12 +617,14 @@ Các phương án continuation từ L0 ở phần sau vẫn có thể dùng như
 
 Critical path thực tế hiện tại:
 
-1. xây và freeze benchmark suite gồm dev/calibration + sealed final test;
-2. audit LAW loss collapse và smoke-test dual-checkpoint save/resume/push;
-3. chạy đủ một epoch cho ba model `Q_G_D1_D2_CoT_A`;
-4. lưu cả `best-eval-loss` và `last-full-epoch` cho mỗi domain;
-5. benchmark hậu kỳ hai phiên bản trên cùng protocol;
-6. đóng artifact ledger của stage rồi mới quyết định scenario no-gold/PMIX tiếp theo;
+1. canonical train/sealed-test membership đã freeze; hoàn thiện và freeze
+   benchmark prompt/parser/metrics bằng dev/calibration;
+2. LAW full run đã pass; chạy đủ một epoch cho MEDICAL và WIKI bằng đúng recipe
+   `QG2H-QLoRA-v1`;
+3. smoke-load, pin Hub commit SHA và ghi đủ sáu artifact best/last của S1;
+4. benchmark hậu kỳ S1 cùng baseline trên cùng protocol;
+5. trong lúc chờ GPU, build/audit `S2-PMIX80-3DOCS`, gồm `D3` cho nhánh no-gold;
+6. train S2 từ cùng exact base sau khi S1 và protocol đã đóng;
 7. top-k, gold-position và missing-gold lúc inference vẫn không cần checkpoint riêng.
 
 ---
@@ -473,9 +648,9 @@ Paper cũng nhấn mạnh rationale có trích dẫn trực tiếp bằng chứn
 | Thành phần | Hiện có | Trạng thái | Việc cần làm |
 |---|---|---|---|
 | `Q + G -> CoT + answer` | Có adapter ở cả ba miền | Đã huấn luyện | Giữ làm `L0-QG` baseline |
-| Golden + 2 hard distractors | Ba dataset scenario đã có | Training pending; LAW run đầu chỉ dùng chẩn đoán | Freeze benchmark, audit collapse rồi hoàn tất đủ ba adapter `Q_G_D1_D2_CoT_A` |
+| Golden + 2 hard distractors | Ba dataset scenario đã có | LAW full run đã pass; MEDICAL/WIKI pending | Giữ nguyên recipe LAW và hoàn tất đủ ba adapter `Q_G_D1_D2_CoT_A` |
 | Retrieval provenance G/D1/D2 | Có model, score, rank, corpus index, top-k | Đã full audit stage hiện tại | Giữ manifest/revision; tiếp tục false-negative audit ở scenario mới |
-| Distractor-only nhưng target vẫn là answer | Chưa thấy | Chưa huấn luyện | Tạo theo tỷ lệ `(1-P)` |
+| Distractor-only nhưng target vẫn là answer | Đã chốt thiết kế, chưa materialize | Chưa huấn luyện | `S2-PMIX80`: 20% `Q+D1+D2+D3`, giữ tổng ba document slots |
 | DSF, Q → A không context | Chưa thấy | Chưa huấn luyện | Baseline nên có, ít nhất ở một miền |
 | CoT có direct quote | Có trong nhiều sample | Chất lượng chưa audit | Kiểm tra quote thật sự nằm trong gold context |
 | CoT vs no-CoT training | Chưa có đối chứng | Chưa thể kết luận | Chỉ làm nếu còn ngân sách |
@@ -560,12 +735,13 @@ Ba adapter `Q_G_CoT_A` cũ vẫn là baseline có giá trị. Ba adapter `Q_G_D1
 
 ### 4.2. Các checkpoint
 
-Hai checkpoint family đã/đang được triển khai thực tế là các adapter độc lập từ cùng exact base:
+Ba checkpoint family trong execution path là các adapter độc lập từ cùng exact base:
 
 | ID thực thi | Khởi tạo | Input training | Target | Trạng thái |
 |---|---|---|---|---|
 | `L0-QG` | Exact Llama 3.1 8B base | `Q + G` | CoT + answer | Ba domain đã có |
-| `S1-QG2H` | Cùng exact Llama 3.1 8B base | `Q + G + D1 + D2`, P=100 | CoT + answer | Data đủ ba domain; training pending benchmark-first |
+| `S1-QG2H` | Cùng exact Llama 3.1 8B base | `Q + G + D1 + D2`, P=100 | CoT + answer | LAW full run pass; MEDICAL/WIKI pending |
+| `S2-PMIX80-3DOCS` | Cùng exact Llama 3.1 8B base | 80% `Q+G+D1+D2`; 20% `Q+D1+D2+D3` | Cùng CoT + answer | Scenario kế tiếp; chưa materialize/train |
 
 Bảng dưới là ma trận **nghiên cứu tiếp theo/optional continuation**. Chỉ coi một row là artifact thực khi đã được ghi ở Section 0:
 
@@ -573,9 +749,9 @@ Bảng dưới là ma trận **nghiên cứu tiếp theo/optional continuation**
 |---|---|---|---|---|---|
 | `L0-QG` | Exact base → adapter hiện có | `Q + G` | CoT + answer | Baseline đã có | Đã hoàn thành |
 | `C1-GOLD` | Branch từ `L0` | `Q + G`, P=100, 0 distractor | Evidence rationale + answer | Matched continuation control | Bắt buộc |
-| `S1-QG2H` | Exact base, current execution | `Q + G + 2H`, P=100 | CoT + answer | Hard-distractor arm hiện tại | Pending sau benchmark freeze |
+| `S1-QG2H` | Exact base, current execution | `Q + G + 2H`, P=100 | CoT + answer | Hard-distractor arm hiện tại | LAW pass; hai domain pending |
 | `R1-P100-H` | Branch từ `L0` nếu làm continuation study | `Q + G + H`, P=100 | Evidence rationale + answer | Optional matched continuation | Tùy ngân sách |
-| `R2-PMIX-H` | Branch từ `L0` | P%: `Q+G+H`; (1-P)%: `Q+H` | Answer/rationale hợp lệ | Hệ thống RAFT-continuation chính | Bắt buộc |
+| `R2-PMIX-H` | Branch từ `L0` | P%: `Q+G+H`; (1-P)%: `Q+H`, giữ cùng tổng document slots | Answer/rationale hợp lệ | Optional continuation counterpart, khác S2 from-base | Tùy ngân sách |
 | `DSF` | Exact base | `Q` | Cùng answer style, không quote context | Baseline paper RAFT | Khuyến nghị, ít nhất luật |
 | `R2-noCoT` | Cùng parent như R2 | Như R2 | Direct answer | CoT ablation | Tùy chọn |
 | `R2-RANDOM` | Cùng parent như R2 | G + random negatives | Như R2 | Hard-negative ablation | Tùy chọn |
@@ -804,7 +980,12 @@ RAFT gốc vẫn yêu cầu sinh `A*` trên các mẫu không có golden documen
 Quy tắc target:
 
 - có gold: rationale phải quote/cite evidence thật sự có trong input;
-- không có gold theo RAFT: không được tạo quote giả hoặc citation tới distractor; target có thể đưa reasoning ngắn và answer đã biết;
+- main RAFT-PMIX from-base giữ nguyên target `A*`/CoT của cùng QA khi bỏ G để
+  chỉ thay đổi input mixture. Nếu CoT quote G đã bị bỏ, phải gắn cờ đây là
+  target citation không được support bởi input và đo rủi ro tương ứng; không
+  được sửa target âm thầm rồi vẫn gọi là cùng một contrast;
+- no-gold target được rewrite thành reasoning không citation là một ablation
+  riêng và phải có scenario ID khác;
 - abstention: nếu làm, phải là scenario riêng `ABSTAIN`, target nói không đủ bằng chứng;
 - không trộn hai loại no-gold rồi cùng gọi là RAFT.
 
@@ -1100,7 +1281,7 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 
 ## 10. Các phase thực thi mới
 
-### Checkpoint thực thi ngày 25/08/2026
+### Checkpoint thực thi ngày 26/08/2026
 
 | Work package | Status | Ghi chú |
 |---|---|---|
@@ -1110,14 +1291,14 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 | Full schema/retrieval/token validation | `DONE` | Ba domain pass |
 | LAW run đầu `Q_G_D1_D2_CoT_A` | `EARLY_STOPPED / DIAGNOSTIC` | 12.000/22.500 step; loss collapse; không phải full model |
 | Preserve LAW diagnostic evidence | `DONE` | Giữ W&B và screenshot; không dùng checkpoint run lỗi làm model kết quả |
-| Dual-save + stability recipe trong common script | `DONE (NO-GPU + REAL-DATA VALIDATION)` | Bỏ early stopping, BF16/BS2-GA2/LR2e-5, min eval 1.000, finite-loss guard; fake best/last và ba domain validate-only pass; GPU pilot pending |
+| Dual-save + stability recipe trong common script | `FROZEN — QG2H-QLoRA-v1` | Bỏ early stopping, BF16/BS2-GA2/LR2e-5, min eval 1.000, finite-loss guard; LAW full run đã xác nhận ổn định |
 | Build benchmark train/test split v1 | `PUSHED / DATASET FROZEN` | 1.000 Q+G-disjoint test/domain; ba private revision/checksum đã pin |
 | Xây benchmark metrics/protocol | `NEXT / IN PROGRESS` | Freeze evaluator trước full benchmark generation |
-| Train LAW full epoch | `PENDING` | Sau benchmark freeze, loss audit và dual-save smoke |
-| Train MEDICAL full epoch | `PENDING` | Sau benchmark freeze |
-| Train WIKI full epoch | `PENDING` | Sau benchmark freeze |
+| Train LAW full epoch | `DONE — ARTIFACT PIN PENDING` | 22.250/22.250 step; best eval 0,56649; hai adapter đã upload; cần pin Hub SHA và smoke-load |
+| Train MEDICAL full epoch | `PENDING / RUN NEXT` | Giữ nguyên recipe LAW, dùng MAX_LENGTH/domain split đã tính |
+| Train WIKI full epoch | `PENDING / RUN NEXT` | Giữ nguyên recipe LAW, dùng MAX_LENGTH/domain split đã tính |
 | Close stage và ghi model revisions | `PENDING` | Chỉ làm sau khi đủ ba model |
-| Scenario no-gold/PMIX tiếp theo | `NOT_STARTED` | Xây lại từ ba source dataset, không từ output S1 |
+| Scenario `S2-PMIX80-3DOCS` | `BUILDER DONE / LAW SMOKE PASS` | Shared script pin revisions, reuse G/D1/D2, mine D3; smoke thật 8/2 pass; full materialization pending |
 
 Các phase phía dưới vẫn là roadmap luận văn rộng hơn. Status trong bảng trên là nguồn sự thật cho công việc đã chạy.
 
@@ -1632,7 +1813,7 @@ Ba adapter `Q_G_CoT_A` cũ là baseline cần giữ nguyên. Stage hiện tại 
 ```text
 Llama 3.1 8B base -> Q_G_CoT_A adapter          (baseline L0)
                   -> Q_G_D1_D2_CoT_A adapter    (current S1/P=100)
-                  -> no-gold/PMIX adapter       (next scenario, chưa chạy)
+                  -> PMIX-P80-3DOCS adapter     (next S2: 80% G+2D, 20% 3D)
 ```
 
 Cách tổ chức này đáp ứng đồng thời ba mục tiêu:
@@ -1641,7 +1822,15 @@ Cách tổ chức này đáp ứng đồng thời ba mục tiêu:
 2. cô lập tác động của từng scenario tốt hơn so với chồng nhiều LoRA không kiểm soát;
 3. có đối chứng đủ sạch để bảo vệ trước hội đồng.
 
-Ưu tiên ngay là xây và freeze benchmark suite trước khi đốt thêm GPU. Sau benchmark freeze, audit LAW loss collapse, tắt early stopping, chạy đủ epoch và lưu song song `best-eval-loss`/`last-full-epoch` cho cả ba domain. Generation benchmark chỉ chạy hậu kỳ trên hai artifact này, không chạy ở mỗi checkpoint. Chỉ sau khi đủ ba full run, sáu model artifacts và kết quả benchmark hiện tại mới đóng stage rồi quyết định no-gold/PMIX. Mọi scenario sau tiếp tục được xây từ ba source dataset bất biến, chốt `MAX_LENGTH` bằng phân phối prompt thực tế và qua worst-case GPU pilot trước full run. Nếu hard-distractor hoặc PMIX không tốt hơn control, đây vẫn là kết quả khoa học hợp lệ về giới hạn của RAFT-style fine-tuning trên ba miền tiếng Việt.
+LAW full run đã xác nhận recipe `QG2H-QLoRA-v1` ổn định; không thay config
+cho MEDICAL/WIKI ngoài các tham số phụ thuộc dữ liệu. Trong lúc hai run còn lại
+chạy, ưu tiên đóng benchmark prompt/parser/metrics và materialize
+`S2-PMIX80-3DOCS`. Generation benchmark chỉ chạy hậu kỳ trên artifact, không
+chạy ở mỗi checkpoint. S2 giữ ba document slots ở cả hai nhánh bằng cách mine
+thêm D3 cho 20% no-gold rows, train adapter mới từ cùng exact base và dùng lại
+toàn bộ recipe đã freeze sau khi tính lại `MAX_LENGTH`. Nếu hard-distractor hoặc
+PMIX không tốt hơn control, đây vẫn là kết quả khoa học hợp lệ về giới hạn của
+RAFT-style fine-tuning trên ba miền tiếng Việt.
 
 ---
 
@@ -1660,17 +1849,19 @@ Ba source dataset bất biến cho mọi scenario sau là:
 - strongpear/medical_QA_with_context_120k_samples
 - strongpear/wiki_QA_with_context_150k_samples
 
-LAW full-run đầu tiên dùng W&B run fjz9kvew nhưng bị EarlyStoppingCallback dừng ở step 12.000/22.500 (epoch 0,5333). Eval loss nhảy lên khoảng 9 từ step 3–4k và grad_norm về 0 ở cuối, nên run này chỉ là artifact chẩn đoán, chưa phải model LAW hoàn chỉnh. Local còn checkpoint-2000 (best eval loss), checkpoint-11800 và checkpoint-12000. Cần preserve/pin checkpoint 2000 và 12000 trước khi checkpoint rotation/xóa. MEDICAL và WIKI chưa full train.
+LAW diagnostic cũ W&B fjz9kvew bị early stopping/collapse và chỉ giữ làm evidence. LAW full run hợp lệ là rzji3u4k: hoàn thành 22.250/22.250 step, epoch 1, best_eval_loss=0,56649, train_loss=0,6453; loss giảm ổn định và cả best-eval-loss/last-full-epoch đã upload. Hai artifact cùng ở final step vì best eval nằm ở cuối. Cần pin Hub commit SHA và smoke-load. MEDICAL/WIKI chưa được xác nhận full run, nên stage ba miền vẫn PENDING.
 
-Quyết định mới ngày 25/08/2026:
-1. Tạm để stage Q_G_D1_D2_CoT_A ở trạng thái PENDING.
-2. Việc kế tiếp là xây và freeze benchmark suite hợp lý cho ba domain, gồm dev/calibration và sealed final test, Vietnamese metrics, grounding/faithfulness, và các context regimes G-only, G+2D, 2D-only, retrieved top-k.
-3. Không generation-evaluate ở mỗi checkpoint vì quá tốn thời gian. Trong training chỉ log eval loss/health metrics và save checkpoint.
-4. Sau khi benchmark freeze, sửa training policy: bỏ early stopping, chạy đủ một epoch, lưu hai version độc lập cho mỗi domain là `best-eval-loss` và `last-full-epoch`, rồi mới benchmark hậu kỳ cả hai.
-5. Không dùng sealed test để chọn hậu nghiệm version thắng; phải báo cáo cả best và last.
-6. Trước full run phải audit loss collapse và smoke-test dual save/resume/Hugging Face revisions.
+Recipe `QG2H-QLoRA-v1` đã freeze sau LAW: exact meta-llama/Llama-3.1-8B revision d04e592..., QLoRA NF4 r64 alpha256 dropout0.1, BF16, right padding, full-sequence loss, micro-batch2/eval2/GA2, LR2e-5, paged_adamw_8bit, cosine+warmup100, clip1, 1 epoch, eval1000/save500/log10, không early stopping, dual-save best/last. MEDICAL/WIKI giữ nguyên config; chỉ data/prompt/MAX_LENGTH/split theo domain được khác. Nếu OOM thì batch1/GA4 để giữ effective batch4 và phải ghi manifest.
 
-Config stage hiện tại nằm ở src/scripts/training_q_g_d1_d2_cot_a_common.py và ba domain entry scripts. LAW với MAX_LENGTH=2512, batch=4, grad_acc=1 đã dùng khoảng 132/140,4 GiB H200 trong run diagnostic. Recipe rerun đã giảm chung về micro-batch 2, grad_acc 2; MEDICAL MAX_LENGTH=2812, WIKI=2873. Train/eval mới là LAW 89.000/1.048, MEDICAL 119.000/1.609 và WIKI 144.000/1.749 sau canonical alignment + cleaning + IQR. Vẫn phải GPU pilot đo peak trước full run; nếu cần giảm tiếp về 1/4 thì giữ effective batch bằng 4. Không copy MAX_LENGTH giữa scenario/domain; luôn tính lại histogram + IQR trên exact prompt.
+Canonical benchmark split v1 đã freeze 1.000 test rows/domain và trainer đã whitelist canonical train. Metrics/prompt/parser chưa freeze; không generation-evaluate trong training. MAX_LENGTH hiện tại: LAW2512, MEDICAL2812, WIKI2873; train/eval: 89.000/1.048, 119.000/1.609, 144.000/1.749. Mọi scenario mới phải tính lại IQR trên full prompt và GPU pilot.
 
-Hãy tiếp tục bằng việc thiết kế/triển khai benchmark dataset và evaluation protocol, không tự ý khởi chạy lại training hoặc đánh dấu stage hoàn thành.
+Quyết định ngày 26/08/2026: scenario tiếp theo là `S2-PMIX80-3DOCS`, train adapter mới từ cùng exact base:
+- 80%: Q+G+D1+D2 -> cùng CoT+Answer;
+- 20%: Q+D1+D2+D3 -> cùng CoT+Answer.
+
+Phải mine thêm D3 để giữ tổng ba document slots; không dùng Q+D1+D2 làm main arm vì sẽ confound số context/token length. Reuse pinned feature store hiện tại cho G/D1/D2, canonical train làm split authority, stable hash seed17 chia 80/20, mỗi qid chỉ có một view và không nhân đôi row/update budget. P80 là replication default, không được gọi là tối ưu tiếng Việt. Main target giữ nguyên để match RAFT; gắn cờ CoT quote G bị thiếu và benchmark unsupported citation. Target rewrite/abstention là scenario riêng.
+
+Shared builder đã có tại src/scripts/data_processing_raft_pmix_p80_3docs_cot_a.py. Nó hỗ trợ --domain law|medical|wiki, pin source/scenario/canonical revisions, chỉ mine D3 và giữ nguyên original CoT+Answer cho cả hai nhánh. Không chèn câu “context không có giá trị”, không từ chối và không đưa has_gold vào prompt. LAW smoke thật 10 rows bằng BAAI/bge-m3 đã pass: 8 gold/2 no-gold, 10/10 có D3, hai no-gold không chứa G nhưng vẫn có đáp án thật; unit tests 3/3 pass.
+
+Việc tiếp theo trong lúc chờ MEDICAL/WIKI: pin+smoke LAW model artifacts; hoàn thiện benchmark evaluator trên dev; review command rồi materialize/audit ba PMIX dataset. Chưa khởi chạy S2 full training trước khi S1 đủ ba domain và benchmark protocol đã freeze.
 ```
