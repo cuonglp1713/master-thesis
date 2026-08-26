@@ -1,0 +1,41 @@
+{
+  "method": "iqr_upper_fence",
+  "formula": "Q3 + 1.5 * (Q3 - Q1)",
+  "iqr_multiplier": 1.5,
+  "min": 479,
+  "q1": 1587.0,
+  "median": 1776.0,
+  "q3": 1957.0,
+  "max": 3906,
+  "iqr": 370.0,
+  "iqr_upper_fence": 2512.0,
+  "automatic_max_length": 2512,
+  "selected_max_length": 2512,
+  "records_before_filter": 92415,
+  "records_after_filter": 90048,
+  "records_removed": 2367,
+  "retention_rate": 0.9743872747930531,
+  "data_cleaning": {
+    "records_initial": 94279,
+    "records_with_empty_required_field": 5,
+    "records_with_placeholder_target": 60,
+    "records_with_short_question": 0,
+    "records_removed_by_quality_rules": 60,
+    "min_question_chars": 10,
+    "deduplicate_enabled": true,
+    "exact_duplicates_removed": 1804,
+    "shuffle_documents_enabled": true,
+    "golden_position_counts": {
+      "1": 31109,
+      "2": 30722,
+      "3": 30584
+    },
+    "records_after_cleaning": 92415
+  },
+  "dataset_revision": "d9705d3141c5305703ac86dfb00eeae00ae17ad5",
+  "canonical_benchmark_dataset": "strongpear/law_QA_with_context_95k_samples_benchmark_split_v1",
+  "canonical_benchmark_revision": "b2455a28d66befa200ab4030440df1515d6e81e1",
+  "domain": "LAW",
+  "dataset": "strongpear/law_q_g_d1_d2_cot_a_bge_m3",
+  "train_size": 89000
+}
