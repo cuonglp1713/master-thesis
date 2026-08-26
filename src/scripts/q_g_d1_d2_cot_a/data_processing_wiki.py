@@ -1,21 +1,21 @@
-"""Tạo dữ liệu MEDICAL cho kịch bản Q + G + D1 + D2 -> CoT + Answer.
+"""Tạo dữ liệu WIKI cho kịch bản Q + G + D1 + D2 -> CoT + Answer.
 
 Quy ước tên file trong thư mục này:
     data_processing_{domain}_{scenario}.py
     training_{domain}_{scenario}.py
 
 Ví dụ file training tương ứng sau này:
-    training_medical_q_g_d1_d2_cot_a.py
+    training_wiki.py
 
 Chạy thử trên tập nhỏ:
-    python src/scripts/data_processing_medical_q_g_d1_d2_cot_a.py \
+    python src/scripts/q_g_d1_d2_cot_a/data_processing_wiki.py \
         --amount 8 \
         --corpus-amount 32 \
         --device cpu \
-        --output-parquet /tmp/medical_q_g_d1_d2_test.parquet
+        --output-parquet /tmp/wiki_q_g_d1_d2_test.parquet
 
 Chạy toàn bộ và đẩy lên Hugging Face:
-    HF_TOKEN=... python src/scripts/data_processing_medical_q_g_d1_d2_cot_a.py \
+    HF_TOKEN=... python src/scripts/q_g_d1_d2_cot_a/data_processing_wiki.py \
         --device cuda \
         --push-to-hub
 """
@@ -32,14 +32,14 @@ from datasets import Dataset, load_dataset
 from sentence_transformers import SentenceTransformer
 
 
-SOURCE_DATASET = "strongpear/medical_QA_with_context_120k_samples"
-OUTPUT_DATASET = "strongpear/medical_q_g_d1_d2_cot_a_bge_m3"
+SOURCE_DATASET = "strongpear/wiki_QA_with_context_150k_samples"
+OUTPUT_DATASET = "strongpear/wiki_q_g_d1_d2_cot_a_bge_m3"
 EMBEDDING_MODEL = "BAAI/bge-m3"
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Tạo hard distractors D1, D2 cho dữ liệu MEDICAL Q + G -> CoT + Answer."
+        description="Tạo hard distractors D1, D2 cho dữ liệu WIKI Q + G -> CoT + Answer."
     )
     parser.add_argument("--source-dataset", default=SOURCE_DATASET)
     parser.add_argument("--source-split", default="train")
@@ -354,4 +354,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

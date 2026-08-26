@@ -12,21 +12,23 @@ Script dùng chung cho LAW, MEDICAL và WIKI. G/D1/D2 được tái sử dụng 
 feature store của stage P=100; chỉ D3 được mine thêm bằng BAAI/bge-m3.
 
 Smoke test LAW:
-    python src/scripts/data_processing_raft_pmix_p80_3docs_cot_a.py \
+    python src/scripts/raft_pmix_p80_3docs_cot_a/data_processing.py \
         --domain law --amount 8 --corpus-amount 64 --device cpu \
         --output-parquet /tmp/law_raft_pmix_p80_smoke.parquet
 
 Full run và push Hub:
     HF_TOKEN=... python \
-        src/scripts/data_processing_raft_pmix_p80_3docs_cot_a.py \
+        src/scripts/raft_pmix_p80_3docs_cot_a/data_processing.py \
         --domain law --device cuda --push-to-hub
 """
 
 import argparse
 import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import faiss
 import numpy as np
@@ -38,6 +40,17 @@ EMBEDDING_MODEL = "BAAI/bge-m3"
 GOLD_PERCENT = 80
 MIX_SEED = 17
 SCENARIO = "RAFT_PMIX_P80_3DOCS_CoT_A"
+MIN_QUESTION_CHARS = 10
+INVALID_TARGET_VALUES = {
+    "",
+    "null",
+    "none",
+    "nan",
+    "-",
+    "n/a",
+    "na",
+    "ngữ cảnh không giá trị",
+}
 
 
 @dataclass(frozen=True)
@@ -143,6 +156,12 @@ def parse_args():
     )
     parser.add_argument("--max-seq-length", type=int, default=2048)
     parser.add_argument(
+        "--min-question-chars",
+        type=int,
+        default=MIN_QUESTION_CHARS,
+        help="Giống quality rule của training stage P=100; mặc định 10.",
+    )
+    parser.add_argument(
         "--device",
         default=None,
         help="Ví dụ cpu, cuda hoặc cuda:0. Bỏ trống để SentenceTransformer tự chọn.",
@@ -152,7 +171,22 @@ def parse_args():
         choices=["flat", "hnsw"],
         default="hnsw",
     )
+    parser.add_argument(
+        "--corpus-cache-dir",
+        default="data_cache/raft_pmix",
+        help="Cache corpus embeddings để rerun không phải encode lại toàn corpus.",
+    )
+    parser.add_argument(
+        "--no-corpus-cache",
+        action="store_true",
+        help="Không đọc/ghi corpus embedding cache.",
+    )
     parser.add_argument("--output-parquet", default=None)
+    parser.add_argument(
+        "--validate-quality-only",
+        action="store_true",
+        help="Dừng sau canonical alignment + quality cleaning, không load BGE-M3.",
+    )
     parser.add_argument("--push-to-hub", action="store_true")
     parser.add_argument(
         "--public",
@@ -180,7 +214,13 @@ def finalize_args(args):
 
     if not 0 < args.gold_percent < 100:
         raise ValueError("--gold-percent phải nằm trong khoảng 1..99.")
-    for name in ("top_k", "batch_size", "query_batch_size", "max_seq_length"):
+    for name in (
+        "top_k",
+        "batch_size",
+        "query_batch_size",
+        "max_seq_length",
+        "min_question_chars",
+    ):
         if getattr(args, name) <= 0:
             raise ValueError(f"--{name.replace('_', '-')} phải lớn hơn 0.")
     if args.top_k < 4:
@@ -194,6 +234,11 @@ def finalize_args(args):
 
 def normalize_text(text):
     return re.sub(r"\s+", " ", str(text)).strip().casefold()
+
+
+def normalize_quality_value(value):
+    """Giống chính xác normalizer của training_raft_common.py."""
+    return " ".join(str(value or "").split()).strip().casefold().rstrip(".")
 
 
 def qa_fingerprint(question, context):
@@ -326,6 +371,51 @@ def align_to_canonical_train(scenario, canonical_train, canonical_test, amount=N
     return aligned
 
 
+def clean_quality_rows(scenario, min_question_chars=MIN_QUESTION_CHARS):
+    """Loại record lỗi trước retrieval, dùng cùng rule với training P=100."""
+    required_text_columns = [
+        "question",
+        "golden_context",
+        "distractor_1",
+        "distractor_2",
+        "CoT",
+        "answer",
+    ]
+    valid_indices = []
+    empty_required = 0
+    placeholder_target = 0
+    short_question = 0
+
+    for position, row in enumerate(scenario):
+        has_empty = any(
+            row.get(column) is None or not str(row[column]).strip()
+            for column in required_text_columns
+        )
+        has_placeholder = (
+            normalize_quality_value(row.get("CoT")) in INVALID_TARGET_VALUES
+            or normalize_quality_value(row.get("answer")) in INVALID_TARGET_VALUES
+        )
+        has_short_question = len(str(row.get("question") or "").strip()) < min_question_chars
+
+        empty_required += int(has_empty)
+        placeholder_target += int(has_placeholder)
+        short_question += int(has_short_question)
+        if not (has_empty or has_placeholder or has_short_question):
+            valid_indices.append(position)
+
+    cleaned = scenario.select(valid_indices)
+    print(
+        "Quality cleaning before D3 retrieval: "
+        f"{len(scenario):,} -> {len(cleaned):,}; "
+        f"empty_required={empty_required:,}, "
+        f"placeholder_target={placeholder_target:,}, "
+        f"short_question={short_question:,}."
+    )
+    if not len(cleaned):
+        raise ValueError("Không còn record hợp lệ sau quality cleaning.")
+    return cleaned
+
+
 def build_unique_corpus(source, corpus_amount=None):
     contexts = []
     seen = set()
@@ -352,6 +442,71 @@ def encode_texts(model, texts, batch_size, show_progress_bar):
         normalize_embeddings=True,
     )
     return np.asarray(embeddings, dtype="float32")
+
+
+def corpus_fingerprint(contexts):
+    digest = hashlib.sha256()
+    for context in contexts:
+        digest.update(normalize_text(context).encode("utf-8"))
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def corpus_cache_paths(args):
+    model_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", args.embedding_model)
+    scope = "full" if args.corpus_amount is None else f"n{args.corpus_amount}"
+    revision = (args.source_revision or "local")[:12]
+    stem = (
+        f"{args.domain}_{revision}_{model_slug}_"
+        f"maxseq{args.max_seq_length}_{scope}"
+    )
+    cache_dir = Path(args.corpus_cache_dir)
+    return cache_dir / f"{stem}.npy", cache_dir / f"{stem}.json"
+
+
+def load_or_encode_corpus_embeddings(model, corpus_contexts, args):
+    expected_metadata = {
+        "domain": args.domain,
+        "source": args.source_file or args.source_dataset,
+        "source_revision": None if args.source_file else args.source_revision,
+        "embedding_model": args.embedding_model,
+        "max_seq_length": args.max_seq_length,
+        "corpus_amount": args.corpus_amount,
+        "num_contexts": len(corpus_contexts),
+        "corpus_fingerprint": corpus_fingerprint(corpus_contexts),
+    }
+    embeddings_path, metadata_path = corpus_cache_paths(args)
+
+    if not args.no_corpus_cache and embeddings_path.exists() and metadata_path.exists():
+        cached_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if all(cached_metadata.get(key) == value for key, value in expected_metadata.items()):
+            embeddings = np.load(embeddings_path)
+            if embeddings.shape[0] == len(corpus_contexts):
+                print(f"Loaded corpus embeddings cache: {embeddings_path}")
+                return np.asarray(embeddings, dtype="float32")
+        print("Corpus cache metadata không khớp; encode và ghi cache mới.")
+
+    print(f"Embedding {len(corpus_contexts):,} unique corpus contexts...")
+    embeddings = encode_texts(
+        model,
+        corpus_contexts,
+        args.batch_size,
+        show_progress_bar=True,
+    )
+    if not args.no_corpus_cache:
+        embeddings_path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(embeddings_path, embeddings)
+        metadata = {
+            **expected_metadata,
+            "shape": list(embeddings.shape),
+            "dtype": str(embeddings.dtype),
+        }
+        metadata_path.write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(f"Saved corpus embeddings cache: {embeddings_path}")
+    return embeddings
 
 
 def build_faiss_index(corpus_embeddings, index_type):
@@ -397,35 +552,56 @@ def choose_d3(row, corpus_contexts, indices, scores):
     return None
 
 
-def retrieve_d3(scenario, corpus_contexts, model, args):
-    print(f"Embedding {len(corpus_contexts):,} unique corpus contexts...")
-    corpus_embeddings = encode_texts(
-        model, corpus_contexts, args.batch_size, show_progress_bar=True
+def retrieve_no_gold_d3(scenario, corpus_contexts, index, model, args):
+    """Mine D3 theo hash priority và dừng ngay khi đủ no-gold rows."""
+    no_gold_count = round(len(scenario) * (100 - args.gold_percent) / 100)
+    candidate_positions = sorted(
+        range(len(scenario)),
+        key=lambda position: stable_priority(
+            scenario[position]["source_row_id"], args.mix_seed
+        ),
     )
-    index = build_faiss_index(corpus_embeddings, args.index_type)
-
     results = [None] * len(scenario)
-    for start in range(0, len(scenario), args.query_batch_size):
-        end = min(start + args.query_batch_size, len(scenario))
-        batch = scenario[start:end]
+    no_gold_positions = set()
+
+    for start in range(0, len(candidate_positions), args.query_batch_size):
+        positions = candidate_positions[start : start + args.query_batch_size]
+        questions = [scenario[position]["question"] for position in positions]
         question_embeddings = encode_texts(
             model,
-            batch["question"],
+            questions,
             args.batch_size,
             show_progress_bar=False,
         )
         scores, indices = index.search(question_embeddings, args.top_k)
 
-        for offset in range(end - start):
-            row = {column: batch[column][offset] for column in batch}
-            results[start + offset] = choose_d3(
-                row,
+        for offset, position in enumerate(positions):
+            result = choose_d3(
+                scenario[position],
                 corpus_contexts,
                 indices[offset],
                 scores[offset],
             )
-        print(f"D3 retrieval progress: {end:,}/{len(scenario):,}")
-    return results
+            if result is not None:
+                results[position] = result
+                no_gold_positions.add(position)
+                if len(no_gold_positions) == no_gold_count:
+                    break
+
+        checked = min(start + len(positions), len(candidate_positions))
+        print(
+            f"D3 candidate progress: checked={checked:,}/{len(scenario):,}; "
+            f"selected_no_gold={len(no_gold_positions):,}/{no_gold_count:,}"
+        )
+        if len(no_gold_positions) == no_gold_count:
+            break
+
+    if len(no_gold_positions) != no_gold_count:
+        raise ValueError(
+            f"Cần {no_gold_count:,} no-gold rows nhưng chỉ tìm được "
+            f"{len(no_gold_positions):,} D3 hợp lệ trong top-{args.top_k}."
+        )
+    return results, no_gold_positions
 
 
 def select_no_gold_positions(scenario, d3_results, gold_percent, seed):
@@ -580,23 +756,39 @@ def main():
         scenario,
         canonical_train,
         canonical_test,
-        amount=args.amount,
     )
+    scenario = clean_quality_rows(scenario, args.min_question_chars)
+    if args.amount is not None:
+        scenario = scenario.select(range(min(args.amount, len(scenario))))
+        print(f"Smoke-test amount after quality cleaning: {len(scenario):,}")
+    if args.validate_quality_only:
+        expected_no_gold = round(
+            len(scenario) * (100 - args.gold_percent) / 100
+        )
+        print(
+            f"Quality validation only: PASS; eligible={len(scenario):,}, "
+            f"planned_gold={len(scenario) - expected_no_gold:,}, "
+            f"planned_no_gold={expected_no_gold:,}."
+        )
+        return
     corpus_contexts = build_unique_corpus(source, args.corpus_amount)
     print(f"Unique corpus contexts: {len(corpus_contexts):,}")
 
     print(f"Loading embedding model: {args.embedding_model}")
     model = SentenceTransformer(args.embedding_model, device=args.device)
     model.max_seq_length = args.max_seq_length
-    d3_results = retrieve_d3(scenario, corpus_contexts, model, args)
-    d3_available = sum(result is not None for result in d3_results)
-    print(f"Rows with a valid D3 in top-{args.top_k}: {d3_available:,}/{len(scenario):,}")
-
-    no_gold_positions = select_no_gold_positions(
+    corpus_embeddings = load_or_encode_corpus_embeddings(
+        model,
+        corpus_contexts,
+        args,
+    )
+    index = build_faiss_index(corpus_embeddings, args.index_type)
+    d3_results, no_gold_positions = retrieve_no_gold_d3(
         scenario,
-        d3_results,
-        args.gold_percent,
-        args.mix_seed,
+        corpus_contexts,
+        index,
+        model,
+        args,
     )
     output = materialize_pmix(scenario, d3_results, no_gold_positions, args)
     validate_output(output, args)

@@ -6,7 +6,7 @@
 
 **Ngày cập nhật:** 26/08/2026
 
-**Trạng thái hiện tại:** stage `Q_G_D1_D2_CoT_A` vẫn `PENDING` ở cấp ba miền; LAW đã chạy đủ một epoch bằng recipe ổn định và upload đủ hai artifact, MEDICAL/WIKI đang chờ hoàn tất; benchmark split v1 đã freeze; data builder dùng chung cho scenario kế tiếp `PMIX-P80` đã qua LAW smoke test thật
+**Trạng thái hiện tại:** stage `Q_G_D1_D2_CoT_A` vẫn `PENDING` ở cấp ba miền; LAW đã chạy đủ một epoch bằng recipe ổn định và upload đủ hai artifact, MEDICAL/WIKI đang chờ hoàn tất; benchmark split v1 đã freeze; ba dataset `PMIX-P80` đã full-audit và ba training wrapper đã full `--validate-only`, sẵn sàng chờ GPU
 
 **Lý do có V2:** theo dõi lần lượt các scenario retrieval-aware từ baseline `Q_G_CoT_A`, sau đó benchmark và hoàn thành luận văn
 
@@ -535,14 +535,19 @@ main PMIX checkpoint.
 Data-processing script dùng chung đã triển khai:
 
 ```text
-src/scripts/data_processing_raft_pmix_p80_3docs_cot_a.py --domain {law|medical|wiki}
+src/scripts/raft_pmix_p80_3docs_cot_a/data_processing.py --domain {law|medical|wiki}
 ```
 
-Training script sẽ triển khai sau khi full dataset đã materialize/audit:
+Training pipeline đã triển khai sau khi full dataset materialize/audit:
 
 ```text
-training_raft_pmix_p80_3docs_cot_a_common.py
-training_{domain}_raft_pmix_p80_3docs_cot_a.py
+src/scripts/training_raft_common.py                 # common xuyên scenario
+src/scripts/raft_pmix_p80_3docs_cot_a/
+  data_processing.py
+  validate_datasets.py                             # full audit, streaming mặc định
+  training_law.py
+  training_medical.py
+  training_wiki.py
 ```
 
 Script pin exact revisions của source corpus, P100 feature store và canonical
@@ -556,8 +561,36 @@ LAW smoke test thật ngày 26/08/2026:
 - `10/10` rows có D3 hợp lệ trong top-10;
 - output đúng `8 gold / 2 no-gold`, 3 documents mỗi row;
 - hai no-gold rows không chứa G trong ba document và vẫn giữ nguyên đáp án thật;
-- parquet `/tmp/law_raft_pmix_p80_smoke.parquet` tạo thành công;
-- unit tests PMIX `3/3` pass; regression training tests `4/4` pass.
+- parquet `/tmp/law_raft_pmix_p80_smoke_fixed_v2.parquet` tạo thành công;
+- full quality-only audit: `94.279 -> 94.219` eligible rows; loại 5 row có
+  required field rỗng và 60 placeholder targets theo đúng normalizer của
+  training common; planned split `75.375 gold / 18.844 no-gold`;
+- quality cleaning diễn ra trước khi load BGE-M3; D3 chỉ retrieve cho
+  deterministic 20% candidates thay vì cả dataset;
+- corpus embeddings được cache kèm source/model/fingerprint metadata để rerun
+  không phải encode lại corpus;
+- unit tests PMIX `4/4` pass; toàn bộ PMIX + training regression `8/8` pass.
+
+Full Hub audit và training preflight ngày 26/08/2026:
+
+| Domain | Exact P80 revision | Rows / gold / no-gold | Normalized duplicate | MAX_LENGTH IQR | Train / eval sau IQR |
+|---|---|---:|---:|---:|---:|
+| LAW | `8dfb7ac428ebbf1c64efa41e740b76c1eabc2d8c` | 94.219 / 75.375 / 18.844 | 1.401 | 2.504 | 89.000 / 1.125 |
+| MEDICAL | `4e8120a1d20ef76dab9d7855418ee5a9227dc1be` | 121.205 / 96.964 / 24.241 | 529 | 2.807 | 119.000 / 1.635 |
+| WIKI | `241a6a34b1ad79389f234d6cee29c8e94abaf2af` | 145.757 / 116.606 / 29.151 | 0 | 2.845 | 144.000 / 1.745 |
+
+Ba full audit đều `PASS`: schema/provenance đúng, exact 80/20, target mismatch
+`0`, sealed-test leakage `0`, document composition và D3 metadata hợp lệ. Trainer
+loại normalized duplicate trước IQR, shuffle ba document slots bằng seed 17 và
+balance pool rồi stratify cả **train và eval split** về đúng 80/20 sau
+dedup/IQR; chỉ loại thêm 170/40/4 excess rows ở LAW/MEDICAL/WIKI. Train composition lần lượt
+là LAW `71.200/17.800`, MEDICAL `95.200/23.800`, WIKI `115.200/28.800`.
+Ba full `--validate-only` đều qua canonical whitelist, tokenizer right-padding,
+tokenization và collator. Toàn bộ unit/regression tests hiện `14/14` pass.
+LAW giữ mặc định micro-batch `2`/GA `2`. Vì MAX_LENGTH của MEDICAL/WIKI dài
+hơn và LAW micro2 từng gần lấp đầy H200, hai wrapper này mặc định micro-batch
+`1`, eval batch `1`, GA `4`; effective batch vẫn là `4`, update steps và recipe
+không đổi.
 
 #### Phase C — contrast và exit criteria
 
@@ -578,8 +611,8 @@ Thứ tự thực thi trong lúc MEDICAL/WIKI S1 đang train:
 
 1. pin LAW Hub revisions và smoke-load hai adapter;
 2. hoàn thiện benchmark prompt/parser/metrics trên dev/calibration;
-3. builder PMIX + sample LAW đã pass; review schema/command trước full run;
-4. materialize + audit full PMIX cho ba domain;
+3. builder PMIX + sample LAW đã pass;
+4. materialize + audit full PMIX và training preflight cho ba domain đã pass;
 5. chỉ khởi chạy S2 full training sau khi S1 đủ ba domain và protocol benchmark
    đã freeze.
 
@@ -1298,7 +1331,7 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 | Train MEDICAL full epoch | `PENDING / RUN NEXT` | Giữ nguyên recipe LAW, dùng MAX_LENGTH/domain split đã tính |
 | Train WIKI full epoch | `PENDING / RUN NEXT` | Giữ nguyên recipe LAW, dùng MAX_LENGTH/domain split đã tính |
 | Close stage và ghi model revisions | `PENDING` | Chỉ làm sau khi đủ ba model |
-| Scenario `S2-PMIX80-3DOCS` | `BUILDER DONE / LAW SMOKE PASS` | Shared script pin revisions, reuse G/D1/D2, mine D3; smoke thật 8/2 pass; full materialization pending |
+| Scenario `S2-PMIX80-3DOCS` | `DATASET AUDIT + TRAIN PREFLIGHT PASS / GPU PENDING` | Ba exact Hub revision pass 80/20, target/leakage/provenance; ba wrapper full validate-only pass; chưa train adapter |
 
 Các phase phía dưới vẫn là roadmap luận văn rộng hơn. Status trong bảng trên là nguồn sự thật cho công việc đã chạy.
 
@@ -1589,16 +1622,28 @@ Artifact code đã có cho stage hiện tại:
 
 ```text
 src/scripts/
-  data_processing_law_q_g_d1_d2_cot_a.py
-  data_processing_medical_q_g_d1_d2_cot_a.py
-  data_processing_wiki_q_g_d1_d2_cot_a.py
-  training_q_g_d1_d2_cot_a_common.py
-  training_law_q_g_d1_d2_cot_a.py
-  training_medical_q_g_d1_d2_cot_a.py
-  training_wiki_q_g_d1_d2_cot_a.py
+  data_processing_benchmark_train_test_splits.py
+  training_raft_common.py
+  q_g_d1_d2_cot_a/
+    data_processing_law.py
+    data_processing_medical.py
+    data_processing_wiki.py
+    training_law.py
+    training_medical.py
+    training_wiki.py
+  raft_pmix_p80_3docs_cot_a/
+    data_processing.py
+    validate_datasets.py
+    training_law.py
+    training_medical.py
+    training_wiki.py
 ```
 
-Common training script là nguồn config chính cho cả ba domain. Domain files chỉ khai báo dataset, train size và instruction intro. Khi sửa bug/config dùng chung phải cập nhật common file và rerun `--validate-only` cho cả `DatasetDict(train/test)`, không tạo ba bản copy logic bị drift.
+`training_raft_common.py` là nguồn implementation/config mặc định dùng xuyên
+scenario. Domain files chỉ khai báo dataset, revision, train size, instruction
+intro và override phụ thuộc VRAM. Khi sửa bug/config dùng chung phải cập nhật
+common file và rerun `--validate-only` cho cả `DatasetDict(train/test)`, không
+tạo bản copy logic bị drift.
 
 Repo structure dưới đây là target dài hạn cho benchmark và luận văn:
 
@@ -1861,7 +1906,9 @@ Quyết định ngày 26/08/2026: scenario tiếp theo là `S2-PMIX80-3DOCS`, tr
 
 Phải mine thêm D3 để giữ tổng ba document slots; không dùng Q+D1+D2 làm main arm vì sẽ confound số context/token length. Reuse pinned feature store hiện tại cho G/D1/D2, canonical train làm split authority, stable hash seed17 chia 80/20, mỗi qid chỉ có một view và không nhân đôi row/update budget. P80 là replication default, không được gọi là tối ưu tiếng Việt. Main target giữ nguyên để match RAFT; gắn cờ CoT quote G bị thiếu và benchmark unsupported citation. Target rewrite/abstention là scenario riêng.
 
-Shared builder đã có tại src/scripts/data_processing_raft_pmix_p80_3docs_cot_a.py. Nó hỗ trợ --domain law|medical|wiki, pin source/scenario/canonical revisions, chỉ mine D3 và giữ nguyên original CoT+Answer cho cả hai nhánh. Không chèn câu “context không có giá trị”, không từ chối và không đưa has_gold vào prompt. LAW smoke thật 10 rows bằng BAAI/bge-m3 đã pass: 8 gold/2 no-gold, 10/10 có D3, hai no-gold không chứa G nhưng vẫn có đáp án thật; unit tests 3/3 pass.
+Shared builder có tại src/scripts/raft_pmix_p80_3docs_cot_a/data_processing.py. Nó hỗ trợ --domain law|medical|wiki, pin source/scenario/canonical revisions, chỉ mine D3 và giữ nguyên original CoT+Answer cho cả hai nhánh. Không chèn câu “context không có giá trị”, không từ chối và không đưa has_gold vào prompt. Ba P80 Hub dataset đã full-audit PASS: LAW 94.219=75.375/18.844 @ 8dfb7ac..., MEDICAL 121.205=96.964/24.241 @ 4e8120a..., WIKI 145.757=116.606/29.151 @ 241a6a3...; target mismatch=0 và sealed-test leakage=0 cho cả ba.
 
-Việc tiếp theo trong lúc chờ MEDICAL/WIKI: pin+smoke LAW model artifacts; hoàn thiện benchmark evaluator trên dev; review command rồi materialize/audit ba PMIX dataset. Chưa khởi chạy S2 full training trước khi S1 đủ ba domain và benchmark protocol đã freeze.
+Common trainer src/scripts/training_raft_common.py đã hỗ trợ document_mode PMIX mà không đổi hành vi P100. Ba wrapper trong src/scripts/raft_pmix_p80_3docs_cot_a/ đã full --validate-only PASS. Sau normalized dedup + IQR + exact pool balance: LAW MAX_LENGTH2504, train/eval 89.000/1.125; MEDICAL 2807, 119.000/1.635; WIKI 2845, 144.000/1.745. Cả train/eval được giữ exact 80/20; tests 14/14 pass. LAW dùng micro2/GA2; MEDICAL/WIKI mặc định micro1/GA4 do sequence dài hơn, cùng effective batch4. S2 vẫn GPU PENDING, chưa có model artifact.
+
+Việc tiếp theo trong lúc chờ MEDICAL/WIKI S1: pin+smoke các S1 model artifacts và hoàn thiện benchmark evaluator/protocol trên dev. Chỉ khởi chạy S2 full training sau khi S1 đủ ba domain và benchmark protocol đã freeze; khi chạy dùng wrapper tương ứng, không truyền MAX_LENGTH thủ công vì script sẽ tính lại IQR từ exact revision.
 ```

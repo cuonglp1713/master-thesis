@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from datasets import Dataset
 
-from src.scripts.training_law_q_g_d1_d2_cot_a import CONFIG as LAW_CONFIG
-from src.scripts.training_q_g_d1_d2_cot_a_common import (
+from src.scripts.q_g_d1_d2_cot_a.training_law import CONFIG as LAW_CONFIG
+from src.scripts.training_raft_common import (
     align_scenario_to_canonical_train,
     build_training_arguments,
     finalize_runtime_args,

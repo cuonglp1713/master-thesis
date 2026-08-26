@@ -1,8 +1,9 @@
-"""Các hàm dùng chung để train Q + G + D1 + D2 -> CoT + Answer.
+"""Các hàm dùng chung để train các scenario RAFT ba documents -> CoT + Answer.
 
 Mỗi domain chỉ cần khai báo prompt và các giá trị khác biệt trong file training
 riêng. Module này giữ chung data cleaning, deterministic document shuffling,
-IQR, tokenization, QLoRA và Trainer.
+IQR, tokenization, QLoRA và Trainer. ``document_mode`` tách riêng đường dữ liệu
+P100 (G+D1+D2) và PMIX P80 (80% có G, 20% không có G); recipe train giữ nguyên.
 """
 
 import argparse
@@ -16,6 +17,7 @@ import shutil
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
+from fractions import Fraction
 from functools import partial
 from pathlib import Path
 
@@ -50,6 +52,13 @@ REQUIRED_SOURCE_COLUMNS = ["source_row_id"] + DOCUMENT_COLUMNS + [
     "CoT",
     "answer",
 ]
+PMIX_DOCUMENT_COLUMNS = DOCUMENT_COLUMNS + ["distractor_3"]
+PMIX_REQUIRED_SOURCE_COLUMNS = ["source_row_id"] + PMIX_DOCUMENT_COLUMNS + [
+    "has_gold",
+    "question",
+    "CoT",
+    "answer",
+]
 REQUIRED_COLUMNS = ["context", "question", "CoT", "answer"]
 TRAINING_COLUMNS = REQUIRED_COLUMNS + ["max_length"]
 INVALID_TARGET_VALUES = {
@@ -74,10 +83,18 @@ class DomainTrainingConfig:
     benchmark_dataset_id: str | None = None
     benchmark_dataset_revision: str | None = None
     min_question_chars: int = 10
+    document_mode: str = "q_g_d1_d2"
+    scenario_name: str = "Q_G_D1_D2_CoT_A"
+    version_prefix: str = "Q_G_D1_D2_CoT_A"
+    mix_gold_percent: int | None = None
+    require_complete_canonical_train: bool = True
+    train_batch_size: int = TRAIN_BATCH_SIZE
+    eval_batch_size: int = EVAL_BATCH_SIZE
+    gradient_accumulation_steps: int = GRADIENT_ACCUMULATION_STEPS
 
     @property
     def version(self):
-        return f"Q_G_D1_D2_CoT_A-{self.domain}-Instruct"
+        return f"{self.version_prefix}-{self.domain}-Instruct"
 
     @property
     def output_dir(self):
@@ -95,12 +112,18 @@ class DomainTrainingConfig:
     def artifact_slug(self):
         return self.domain.casefold()
 
+    @property
+    def artifact_scenario_slug(self):
+        if self.document_mode == "q_g_d1_d2":
+            return "q_g_d1_d2"
+        return self.scenario_name.casefold()
+
 
 def parse_args(config):
     parser = argparse.ArgumentParser(
         description=(
-            f"QLoRA Llama 3.1 8B cho {config.domain} với golden context "
-            "và 2 hard distractors."
+            f"QLoRA Llama 3.1 8B cho {config.domain}, scenario "
+            f"{config.scenario_name}."
         )
     )
     parser.add_argument("--dataset-id", default=config.dataset_id)
@@ -172,26 +195,26 @@ def parse_args(config):
         "--shuffle-documents",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Mặc định xáo trộn vị trí G/D1/D2 deterministic như official RAFT.",
+        help="Xáo trộn ba document slots deterministic như official RAFT.",
     )
     parser.add_argument("--max-memory-mb", type=int, default=MAX_MEMORY_MB)
     parser.add_argument(
         "--train-batch-size",
         type=int,
-        default=TRAIN_BATCH_SIZE,
-        help="Micro-batch training mỗi GPU; mặc định 2 để giảm peak VRAM.",
+        default=config.train_batch_size,
+        help="Micro-batch training mỗi GPU; lấy mặc định theo domain/length.",
     )
     parser.add_argument(
         "--eval-batch-size",
         type=int,
-        default=EVAL_BATCH_SIZE,
-        help="Batch evaluation mỗi GPU; mặc định 2 để tránh peak VRAM bất ngờ.",
+        default=config.eval_batch_size,
+        help="Batch evaluation mỗi GPU; lấy mặc định theo domain/length.",
     )
     parser.add_argument(
         "--gradient-accumulation-steps",
         type=int,
-        default=GRADIENT_ACCUMULATION_STEPS,
-        help="Mặc định 2; cùng micro-batch 2 giữ effective batch bằng 4.",
+        default=config.gradient_accumulation_steps,
+        help="Điều chỉnh cùng micro-batch để giữ effective batch bằng 4.",
     )
     parser.add_argument("--learning-rate", type=float, default=LEARNING_RATE)
     parser.add_argument("--eval-steps", type=int, default=EVAL_STEPS)
@@ -272,6 +295,16 @@ def get_hf_token():
 
 
 def finalize_runtime_args(args, config):
+    if config.document_mode not in {"q_g_d1_d2", "raft_pmix_p80_3docs"}:
+        raise ValueError(f"document_mode không hỗ trợ: {config.document_mode}")
+    if config.document_mode == "raft_pmix_p80_3docs":
+        if config.mix_gold_percent is None or not 0 < config.mix_gold_percent < 100:
+            raise ValueError(
+                "PMIX cần mix_gold_percent nằm trong khoảng (0, 100)."
+            )
+    elif config.mix_gold_percent is not None:
+        raise ValueError("mix_gold_percent chỉ dùng cho document_mode PMIX.")
+
     positive_integer_fields = [
         "train_batch_size",
         "eval_batch_size",
@@ -437,7 +470,7 @@ def validate_training_schedule(train_records, args):
     return update_steps
 
 
-def load_source_dataset(args, token):
+def load_source_dataset(args, token, config):
     if args.dataset_file:
         dataset_path = Path(args.dataset_file)
         if not dataset_path.is_file():
@@ -472,6 +505,9 @@ def load_source_dataset(args, token):
                 benchmark_train,
                 benchmark_test,
                 args.benchmark_dataset_id,
+                require_complete_canonical_train=(
+                    config.require_complete_canonical_train
+                ),
             )
 
     if args.limit is not None:
@@ -525,6 +561,7 @@ def align_scenario_to_canonical_train(
     benchmark_train,
     benchmark_test,
     benchmark_id,
+    require_complete_canonical_train=True,
 ):
     """Whitelist scenario rows bằng canonical train và audit test leakage."""
     scenario_required = {"source_row_id", "golden_context", "question"}
@@ -560,7 +597,7 @@ def align_scenario_to_canonical_train(
 
     scenario_source_ids = {int(value) for value in dataset["source_row_id"]}
     missing_train_ids = train_source_ids - scenario_source_ids
-    if missing_train_ids:
+    if missing_train_ids and require_complete_canonical_train:
         preview = ", ".join(str(value) for value in sorted(missing_train_ids)[:5])
         raise ValueError(
             f"Training scenario thiếu {len(missing_train_ids):,} canonical train "
@@ -580,10 +617,11 @@ def align_scenario_to_canonical_train(
         input_columns=["source_row_id", "golden_context", "question"],
         desc="Aligning scenario to canonical train",
     )
-    if len(dataset) != len(benchmark_train):
+    expected_rows = len(benchmark_train) if require_complete_canonical_train else before
+    if len(dataset) != expected_rows:
         raise AssertionError(
             "Scenario sau canonical whitelist sai số lượng: "
-            f"expected={len(benchmark_train):,}, actual={len(dataset):,}."
+            f"expected={expected_rows:,}, actual={len(dataset):,}."
         )
 
     remaining_source_ids = {int(value) for value in dataset["source_row_id"]}
@@ -602,14 +640,22 @@ def align_scenario_to_canonical_train(
     print(
         f"Canonical alignment: giữ đúng {len(dataset):,}/{before:,} scenario "
         f"row thuộc {benchmark_id}[train], loại {removed:,}; audit "
-        f"{len(benchmark_test):,} test row: PASS."
+        f"{len(benchmark_test):,} test row: PASS; canonical train coverage="
+        f"{len(scenario_source_ids & train_source_ids):,}/{len(train_source_ids):,}."
     )
     return dataset
 
 
-def validate_source_schema(dataset):
+def source_columns_for_config(config):
+    if config.document_mode == "raft_pmix_p80_3docs":
+        return PMIX_REQUIRED_SOURCE_COLUMNS
+    return REQUIRED_SOURCE_COLUMNS
+
+
+def validate_source_schema(dataset, config):
+    required_columns = source_columns_for_config(config)
     missing = [
-        column for column in REQUIRED_SOURCE_COLUMNS if column not in dataset.column_names
+        column for column in required_columns if column not in dataset.column_names
     ]
     if missing:
         raise ValueError("Dataset thiếu các cột dùng để train: " + ", ".join(missing))
@@ -710,7 +756,7 @@ def save_length_artifacts(
 
     artifacts_path = Path(artifacts_dir)
     artifacts_path.mkdir(parents=True, exist_ok=True)
-    prefix = f"{config.artifact_slug}_q_g_d1_d2"
+    prefix = f"{config.artifact_slug}_{config.artifact_scenario_slug}"
     histogram_path = artifacts_path / f"{prefix}_token_length_histogram.png"
     statistics_path = artifacts_path / f"{prefix}_token_length_stats.json"
 
@@ -726,7 +772,7 @@ def save_length_artifacts(
     axis.set_xlabel("training_sequence_token_length")
     axis.set_ylabel("Count")
     axis.set_title(
-        f"{config.domain} Q + G + D1 + D2 prompt token-length distribution"
+        f"{config.domain} {config.scenario_name} token-length distribution"
     )
     axis.legend()
     figure.tight_layout()
@@ -755,7 +801,7 @@ def combine_documents(documents):
     )
 
 
-def clean_and_shuffle_dataframe(dataset, args):
+def _clean_q_g_d1_d2_dataframe(dataset, args):
     """Lọc record lỗi, deduplicate và tránh để golden luôn ở vị trí đầu."""
     if args.min_question_chars <= 0:
         raise ValueError("--min-question-chars phải lớn hơn 0.")
@@ -833,6 +879,150 @@ def clean_and_shuffle_dataframe(dataset, args):
     return dataframe, cleaning_statistics
 
 
+def _clean_raft_pmix_p80_dataframe(dataset, args, config):
+    """Dựng đúng ba slots cho PMIX: có G hoặc không có G, target giữ nguyên."""
+    if args.min_question_chars <= 0:
+        raise ValueError("--min-question-chars phải lớn hơn 0.")
+
+    dataframe = dataset.select_columns(PMIX_REQUIRED_SOURCE_COLUMNS).to_pandas()
+    initial_records = len(dataframe)
+    common_required = [
+        "golden_context",
+        "distractor_1",
+        "distractor_2",
+        "question",
+        "CoT",
+        "answer",
+    ]
+    empty_mask = dataframe[common_required].isna().any(axis=1)
+    for column in common_required:
+        empty_mask |= dataframe[column].astype(str).str.strip().eq("")
+
+    valid_has_gold_mask = dataframe["has_gold"].notna() & dataframe[
+        "has_gold"
+    ].isin([True, False])
+    no_gold_mask = valid_has_gold_mask & ~dataframe["has_gold"].astype(bool)
+    missing_d3_mask = no_gold_mask & (
+        dataframe["distractor_3"].isna()
+        | dataframe["distractor_3"].astype(str).str.strip().eq("")
+    )
+    invalid_has_gold_mask = ~valid_has_gold_mask
+
+    cot_normalized = dataframe["CoT"].map(normalize_quality_value)
+    answer_normalized = dataframe["answer"].map(normalize_quality_value)
+    placeholder_mask = cot_normalized.isin(INVALID_TARGET_VALUES) | answer_normalized.isin(
+        INVALID_TARGET_VALUES
+    )
+    short_question_mask = (
+        dataframe["question"].astype(str).str.strip().str.len()
+        < args.min_question_chars
+    )
+    invalid_mask = (
+        empty_mask
+        | missing_d3_mask
+        | invalid_has_gold_mask
+        | placeholder_mask
+        | short_question_mask
+    )
+    cleaning_statistics = {
+        "records_initial": initial_records,
+        "records_with_empty_common_field": int(empty_mask.sum()),
+        "no_gold_records_with_missing_d3": int(missing_d3_mask.sum()),
+        "records_with_invalid_has_gold": int(invalid_has_gold_mask.sum()),
+        "records_with_placeholder_target": int(placeholder_mask.sum()),
+        "records_with_short_question": int(short_question_mask.sum()),
+        "records_removed_by_quality_rules": int(invalid_mask.sum()),
+        "min_question_chars": args.min_question_chars,
+    }
+    dataframe = dataframe.loc[~invalid_mask].reset_index(drop=True)
+    dataframe["has_gold"] = dataframe["has_gold"].astype(bool)
+
+    # Duplicate identity phải dựa trên đúng ba documents nhìn thấy trong prompt.
+    dataframe["selected_document_1"] = dataframe["golden_context"].where(
+        dataframe["has_gold"], dataframe["distractor_1"]
+    )
+    dataframe["selected_document_2"] = dataframe["distractor_1"].where(
+        dataframe["has_gold"], dataframe["distractor_2"]
+    )
+    dataframe["selected_document_3"] = dataframe["distractor_2"].where(
+        dataframe["has_gold"], dataframe["distractor_3"]
+    )
+
+    records_before_deduplication = len(dataframe)
+    mix_before_deduplication = dataframe["has_gold"].value_counts().to_dict()
+    if args.deduplicate:
+        deduplication_columns = [
+            "selected_document_1",
+            "selected_document_2",
+            "selected_document_3",
+            "question",
+            "CoT",
+            "answer",
+        ]
+        normalized_identity = dataframe[deduplication_columns].copy()
+        for column in deduplication_columns:
+            normalized_identity[column] = normalized_identity[column].map(
+                normalize_identity_text
+            )
+        duplicate_mask = normalized_identity.duplicated(keep="first")
+        dataframe = dataframe.loc[~duplicate_mask].reset_index(drop=True)
+        del normalized_identity, duplicate_mask
+    cleaning_statistics["deduplicate_enabled"] = args.deduplicate
+    cleaning_statistics["exact_duplicates_removed"] = (
+        records_before_deduplication - len(dataframe)
+    )
+    cleaning_statistics["mix_before_deduplication"] = {
+        "gold": int(mix_before_deduplication.get(True, 0)),
+        "no_gold": int(mix_before_deduplication.get(False, 0)),
+    }
+
+    combined_contexts = []
+    golden_positions = []
+    for row in dataframe.itertuples(index=False):
+        documents = [
+            row.selected_document_1,
+            row.selected_document_2,
+            row.selected_document_3,
+        ]
+        order = [0, 1, 2]
+        if args.shuffle_documents:
+            random.Random(SHUFFLE_SEED + int(row.source_row_id)).shuffle(order)
+        ordered_documents = [documents[index] for index in order]
+        combined_contexts.append(combine_documents(ordered_documents))
+        golden_positions.append(order.index(0) + 1 if row.has_gold else 0)
+
+    dataframe["context"] = combined_contexts
+    dataframe["golden_position"] = golden_positions
+    position_counts = Counter(golden_positions)
+    mix_after_deduplication = dataframe["has_gold"].value_counts().to_dict()
+    cleaning_statistics["shuffle_documents_enabled"] = args.shuffle_documents
+    cleaning_statistics["golden_position_counts"] = {
+        str(position): position_counts.get(position, 0) for position in (0, 1, 2, 3)
+    }
+    cleaning_statistics["mix_after_deduplication"] = {
+        "gold": int(mix_after_deduplication.get(True, 0)),
+        "no_gold": int(mix_after_deduplication.get(False, 0)),
+    }
+    cleaning_statistics["records_after_cleaning"] = len(dataframe)
+    dataframe = dataframe[REQUIRED_COLUMNS + ["has_gold"]].copy()
+
+    print(
+        "Data cleaning PMIX: "
+        f"{initial_records:,} -> {len(dataframe):,} records; "
+        f"quality removed={cleaning_statistics['records_removed_by_quality_rules']:,}, "
+        f"exact duplicates removed={cleaning_statistics['exact_duplicates_removed']:,}."
+    )
+    print(f"Golden/no-gold sau dedup: {cleaning_statistics['mix_after_deduplication']}")
+    print(f"Golden document positions (0=no-gold): {cleaning_statistics['golden_position_counts']}")
+    return dataframe, cleaning_statistics
+
+
+def clean_and_shuffle_dataframe(dataset, args, config):
+    if config.document_mode == "raft_pmix_p80_3docs":
+        return _clean_raft_pmix_p80_dataframe(dataset, args, config)
+    return _clean_q_g_d1_d2_dataframe(dataset, args)
+
+
 def count_token_lengths(dataframe, tokenizer, config, batch_size=256):
     """Dựng prompt và đếm token theo batch để không giữ cột instruct trong RAM."""
     lengths = []
@@ -855,8 +1045,56 @@ def count_token_lengths(dataframe, tokenizer, config, batch_size=256):
     return lengths
 
 
+def balance_pmix_pool(dataframe, mix_gold_percent):
+    """Giữ subset lớn nhất có tỷ lệ P chính xác sau dedup và IQR."""
+    if "has_gold" not in dataframe.columns:
+        raise ValueError("PMIX balancing cần cột has_gold.")
+    ratio = Fraction(int(mix_gold_percent), 100)
+    gold_per_unit = ratio.numerator
+    no_gold_per_unit = ratio.denominator - ratio.numerator
+    if gold_per_unit <= 0 or no_gold_per_unit <= 0:
+        raise ValueError("mix_gold_percent phải nằm trong khoảng (0, 100).")
+
+    gold_frame = dataframe[dataframe["has_gold"]]
+    no_gold_frame = dataframe[~dataframe["has_gold"]]
+    complete_units = min(
+        len(gold_frame) // gold_per_unit,
+        len(no_gold_frame) // no_gold_per_unit,
+    )
+    target_gold = complete_units * gold_per_unit
+    target_no_gold = complete_units * no_gold_per_unit
+    if target_gold == 0 or target_no_gold == 0:
+        raise ValueError("Không đủ dữ liệu để cân PMIX pool theo tỷ lệ đã chọn.")
+
+    selected_gold_indices = gold_frame.sample(
+        n=target_gold, random_state=SHUFFLE_SEED
+    ).index
+    selected_no_gold_indices = no_gold_frame.sample(
+        n=target_no_gold, random_state=SHUFFLE_SEED + 1
+    ).index
+    selected_indices = selected_gold_indices.union(selected_no_gold_indices)
+    balanced = dataframe.loc[selected_indices].sort_index().reset_index(drop=True)
+    statistics = {
+        "gold_percent": mix_gold_percent,
+        "before": {
+            "gold": len(gold_frame),
+            "no_gold": len(no_gold_frame),
+            "total": len(dataframe),
+        },
+        "after": {
+            "gold": target_gold,
+            "no_gold": target_no_gold,
+            "total": len(balanced),
+        },
+        "removed": len(dataframe) - len(balanced),
+    }
+    return balanced, statistics
+
+
 def prepare_dataframe(dataset, tokenizer, args, config):
-    dataframe, cleaning_statistics = clean_and_shuffle_dataframe(dataset, args)
+    dataframe, cleaning_statistics = clean_and_shuffle_dataframe(
+        dataset, args, config
+    )
     print(f"Đang đếm token cho {len(dataframe):,} record...")
     dataframe["max_length"] = count_token_lengths(
         dataframe, tokenizer, config
@@ -884,11 +1122,33 @@ def prepare_dataframe(dataset, tokenizer, args, config):
     dataframe = dataframe[
         dataframe["max_length"] <= selected_max_length
     ].reset_index(drop=True)
+    records_after_iqr = len(dataframe)
     statistics["records_before_filter"] = before_filter
+    statistics["records_after_iqr"] = records_after_iqr
+    statistics["records_removed_by_iqr"] = before_filter - records_after_iqr
+    statistics["data_cleaning"] = cleaning_statistics
+    if config.mix_gold_percent is not None:
+        mix_after_iqr = dataframe["has_gold"].value_counts().to_dict()
+        statistics["mix_after_iqr"] = {
+            "gold": int(mix_after_iqr.get(True, 0)),
+            "no_gold": int(mix_after_iqr.get(False, 0)),
+            "gold_percent": (
+                100.0 * int(mix_after_iqr.get(True, 0)) / len(dataframe)
+            ),
+        }
+        dataframe, balance_statistics = balance_pmix_pool(
+            dataframe, config.mix_gold_percent
+        )
+        statistics["pmix_pool_balance"] = balance_statistics
+        print(
+            "PMIX pool sau IQR được cân exact "
+            f"{config.mix_gold_percent}/{100 - config.mix_gold_percent}: "
+            f"{balance_statistics['before']} -> {balance_statistics['after']}; "
+            f"loại {balance_statistics['removed']:,} excess rows."
+        )
     statistics["records_after_filter"] = len(dataframe)
     statistics["records_removed"] = before_filter - len(dataframe)
     statistics["retention_rate"] = len(dataframe) / before_filter
-    statistics["data_cleaning"] = cleaning_statistics
     statistics["dataset_revision"] = (
         None if args.dataset_file else args.dataset_revision
     )
@@ -914,11 +1174,73 @@ def prepare_dataframe(dataset, tokenizer, args, config):
     return dataframe, selected_max_length
 
 
-def split_dataset(dataframe, train_size, min_eval_size=1):
+def split_dataset(
+    dataframe,
+    train_size,
+    min_eval_size=1,
+    mix_gold_percent=None,
+):
     validate_split_size(len(dataframe), train_size, min_eval_size)
-    dataframe = dataframe.sample(frac=1, random_state=SHUFFLE_SEED).reset_index(drop=True)
-    train_frame = dataframe.iloc[:train_size][TRAINING_COLUMNS]
-    eval_frame = dataframe.iloc[train_size:][TRAINING_COLUMNS]
+    if mix_gold_percent is None:
+        dataframe = dataframe.sample(
+            frac=1, random_state=SHUFFLE_SEED
+        ).reset_index(drop=True)
+        train_frame = dataframe.iloc[:train_size][TRAINING_COLUMNS]
+        eval_frame = dataframe.iloc[train_size:][TRAINING_COLUMNS]
+    else:
+        import pandas as pd
+
+        if "has_gold" not in dataframe.columns:
+            raise ValueError("PMIX split cần cột has_gold sau data cleaning.")
+        if not 0 < mix_gold_percent < 100:
+            raise ValueError("mix_gold_percent phải nằm trong khoảng (0, 100).")
+
+        gold_train_size, no_gold_train_size = validate_pmix_split_size(
+            dataframe, train_size, mix_gold_percent
+        )
+        gold_frame = dataframe[dataframe["has_gold"]]
+        no_gold_frame = dataframe[~dataframe["has_gold"]]
+
+        selected_gold = gold_frame.sample(
+            n=gold_train_size, random_state=SHUFFLE_SEED
+        )
+        selected_no_gold = no_gold_frame.sample(
+            n=no_gold_train_size, random_state=SHUFFLE_SEED
+        )
+        selected_indices = selected_gold.index.union(selected_no_gold.index)
+        train_frame = (
+            pd.concat([selected_gold, selected_no_gold], ignore_index=True)
+            .sample(frac=1, random_state=SHUFFLE_SEED)
+            .reset_index(drop=True)
+        )
+        eval_frame = (
+            dataframe.loc[~dataframe.index.isin(selected_indices)]
+            .sample(frac=1, random_state=SHUFFLE_SEED)
+            .reset_index(drop=True)
+        )
+        print(
+            "PMIX train composition: "
+            f"gold={gold_train_size:,} ({mix_gold_percent}%); "
+            f"no_gold={no_gold_train_size:,} ({100 - mix_gold_percent}%)."
+        )
+        eval_mix = eval_frame["has_gold"].value_counts().to_dict()
+        expected_eval_gold = len(eval_frame) * mix_gold_percent // 100
+        actual_eval_gold = int(eval_mix.get(True, 0))
+        if (
+            len(eval_frame) * mix_gold_percent % 100 != 0
+            or actual_eval_gold != expected_eval_gold
+        ):
+            raise AssertionError(
+                "PMIX eval không giữ exact ratio sau stratified split: "
+                f"gold={actual_eval_gold:,}/{len(eval_frame):,}."
+            )
+        print(
+            "PMIX eval composition: "
+            f"gold={actual_eval_gold:,}; "
+            f"no_gold={int(eval_mix.get(False, 0)):,}."
+        )
+        train_frame = train_frame[TRAINING_COLUMNS]
+        eval_frame = eval_frame[TRAINING_COLUMNS]
     return DatasetDict(
         {
             "train": Dataset.from_pandas(train_frame, preserve_index=False),
@@ -936,6 +1258,34 @@ def validate_split_size(record_count, train_size, min_eval_size=1):
             f"{min_eval_size:,}. Hãy xem histogram/JSON trước khi điều chỉnh."
         )
     return eval_size
+
+
+def validate_pmix_split_size(dataframe, train_size, mix_gold_percent):
+    if "has_gold" not in dataframe.columns:
+        raise ValueError("PMIX split cần cột has_gold sau data cleaning.")
+    if train_size * mix_gold_percent % 100 != 0:
+        raise ValueError(
+            f"train_size={train_size:,} không biểu diễn exact P="
+            f"{mix_gold_percent}; hãy dùng bội số phù hợp."
+        )
+    gold_train_size = train_size * mix_gold_percent // 100
+    no_gold_train_size = train_size - gold_train_size
+    available_gold = int(dataframe["has_gold"].sum())
+    available_no_gold = len(dataframe) - available_gold
+    if available_gold < gold_train_size or available_no_gold < no_gold_train_size:
+        raise ValueError(
+            "Không đủ từng stratum để dựng train PMIX: cần "
+            f"gold/no_gold={gold_train_size:,}/{no_gold_train_size:,}, "
+            f"hiện có={available_gold:,}/{available_no_gold:,}."
+        )
+    eval_size = len(dataframe) - train_size
+    eval_gold = available_gold - gold_train_size
+    if eval_gold * 100 != eval_size * mix_gold_percent:
+        raise ValueError(
+            "Pool PMIX không cho train và eval cùng exact ratio sau IQR: "
+            f"eval gold={eval_gold:,}/{eval_size:,}."
+        )
+    return gold_train_size, no_gold_train_size
 
 
 def preprocess_batch(batch, tokenizer, max_length, config):
@@ -1014,7 +1364,10 @@ def validate_without_gpu(dataframe, tokenizer, max_length, args, config):
     ).all().item():
         raise AssertionError("Labels nội dung không khớp input_ids cho causal LM loss.")
     print("Validation thành công, không load model weights và không cần GPU.")
-    print(f"Domain: {config.domain}; schema input: {REQUIRED_COLUMNS}")
+    print(
+        f"Domain: {config.domain}; scenario={config.scenario_name}; "
+        f"schema train: {REQUIRED_COLUMNS}"
+    )
     print(f"Tokenizer padding_side: {tokenizer.padding_side}")
     print(f"Batch shape: {tuple(batch['input_ids'].shape)}")
     print(f"Pad token: {tokenizer.pad_token} (id={tokenizer.pad_token_id})")
@@ -1240,7 +1593,9 @@ def save_dual_final_artifacts(trainer, tokenizer, args, config):
     latest_eval_log = find_latest_eval_log(state.log_history)
     common_manifest = {
         "domain": config.domain,
-        "scenario": "Q_G_D1_D2_CoT_A",
+        "scenario": config.scenario_name,
+        "document_mode": config.document_mode,
+        "mix_gold_percent": config.mix_gold_percent,
         "base_model": args.model_base,
         "base_model_revision": args.model_revision,
         "dataset": args.dataset_file or args.dataset_id,
@@ -1401,7 +1756,9 @@ def train(args, dataset, tokenizer, token, config):
             name=args.wandb_run_name,
             config={
                 "domain": config.domain,
-                "scenario": "Q_G_D1_D2_CoT_A",
+                "scenario": config.scenario_name,
+                "document_mode": config.document_mode,
+                "mix_gold_percent": config.mix_gold_percent,
                 "dataset": args.dataset_file or args.dataset_id,
                 "base_model": args.model_base,
                 "base_model_revision": args.model_revision,
@@ -1523,8 +1880,8 @@ def run(config):
     print(f"Final best local/Hub: {args.best_output_dir} -> {args.hub_best_model_id}")
     print(f"Final last local/Hub: {args.last_output_dir} -> {args.hub_last_model_id}")
 
-    source_dataset = load_source_dataset(args, token)
-    validate_source_schema(source_dataset)
+    source_dataset = load_source_dataset(args, token, config)
+    validate_source_schema(source_dataset, config)
     tokenizer = configure_tokenizer(args.model_base, args.model_revision, token)
     dataframe, selected_max_length = prepare_dataframe(
         source_dataset, tokenizer, args, config
@@ -1536,17 +1893,29 @@ def run(config):
         eval_size = validate_split_size(
             len(dataframe), args.train_size, args.min_eval_size
         )
+        if config.mix_gold_percent is not None:
+            gold_train_size, no_gold_train_size = validate_pmix_split_size(
+                dataframe, args.train_size, config.mix_gold_percent
+            )
+            print(
+                "PMIX train dự kiến: "
+                f"gold={gold_train_size:,}; no_gold={no_gold_train_size:,}."
+            )
         print(
             f"Split dự kiến: train={args.train_size:,}; eval={eval_size:,}; "
             f"total={len(dataframe):,}."
         )
+        validate_training_schedule(args.train_size, args)
         validate_without_gpu(
             dataframe, tokenizer, selected_max_length, args, config
         )
         return
 
     dataset = split_dataset(
-        dataframe, args.train_size, min_eval_size=args.min_eval_size
+        dataframe,
+        args.train_size,
+        min_eval_size=args.min_eval_size,
+        mix_gold_percent=config.mix_gold_percent,
     )
     del dataframe
     gc.collect()

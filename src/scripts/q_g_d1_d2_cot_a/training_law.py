@@ -7,20 +7,24 @@ chung sẽ lọc dữ liệu lỗi, deduplicate, xáo trộn vị trí G/D1/D2 v
 MAX_LENGTH bằng IQR.
 
 Smoke test CPU:
-    python src/scripts/training_law_q_g_d1_d2_cot_a.py \
+    python src/scripts/q_g_d1_d2_cot_a/training_law.py \
         --validate-only \
         --dataset-file /tmp/law_q_g_d1_d2_test_final.parquet \
         --train-size 4 --min-eval-size 1 --max-length 4096
 
 Training trên GPU server:
     HF_TOKEN=... WANDB_API_KEY=... python \
-        src/scripts/training_law_q_g_d1_d2_cot_a.py
+        src/scripts/q_g_d1_d2_cot_a/training_law.py
 """
 
 try:
-    from .training_q_g_d1_d2_cot_a_common import DomainTrainingConfig, run
+    from ..training_raft_common import DomainTrainingConfig, run
 except ImportError:
-    from training_q_g_d1_d2_cot_a_common import DomainTrainingConfig, run
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from training_raft_common import DomainTrainingConfig, run
 
 
 CONFIG = DomainTrainingConfig(

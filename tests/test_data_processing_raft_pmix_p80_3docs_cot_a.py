@@ -4,9 +4,10 @@ from types import SimpleNamespace
 import numpy as np
 from datasets import Dataset
 
-from src.scripts.data_processing_raft_pmix_p80_3docs_cot_a import (
+from src.scripts.raft_pmix_p80_3docs_cot_a.data_processing import (
     align_to_canonical_train,
     choose_d3,
+    clean_quality_rows,
     materialize_pmix,
     select_no_gold_positions,
     validate_output,
@@ -95,6 +96,22 @@ class RaftPmixDataProcessingTest(unittest.TestCase):
 
         self.assertEqual(result["text"], "Distractor three hợp lệ")
         self.assertEqual(result["retrieval_rank"], 5)
+
+    def test_quality_cleaning_removes_empty_targets_before_retrieval(self):
+        valid = make_scenario_row(0)
+        empty_answer = make_scenario_row(1)
+        empty_answer["answer"] = ""
+        placeholder_cot = make_scenario_row(2)
+        placeholder_cot["CoT"] = "."
+        short_question = make_scenario_row(3)
+        short_question["question"] = "Q?"
+
+        cleaned = clean_quality_rows(
+            Dataset.from_list(
+                [valid, empty_answer, placeholder_cot, short_question]
+            )
+        )
+        self.assertEqual(list(cleaned["source_row_id"]), [0])
 
     def test_pmix_is_exact_80_20_and_keeps_original_targets(self):
         scenario = Dataset.from_list([make_scenario_row(i) for i in range(10)])

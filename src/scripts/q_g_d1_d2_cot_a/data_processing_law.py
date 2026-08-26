@@ -5,17 +5,17 @@ Quy ước tên file trong thư mục này:
     training_{domain}_{scenario}.py
 
 Ví dụ file training tương ứng sau này:
-    training_law_q_g_d1_d2_cot_a.py
+    training_law.py
 
 Chạy thử trên tập nhỏ:
-    python src/scripts/data_processing_law_q_g_d1_d2_cot_a.py \
+    python src/scripts/q_g_d1_d2_cot_a/data_processing_law.py \
         --amount 8 \
         --corpus-amount 32 \
         --device cpu \
         --output-parquet /tmp/law_q_g_d1_d2_test.parquet
 
 Chạy toàn bộ và đẩy lên Hugging Face:
-    HF_TOKEN=... python src/scripts/data_processing_law_q_g_d1_d2_cot_a.py \
+    HF_TOKEN=... python src/scripts/q_g_d1_d2_cot_a/data_processing_law.py \
         --device cuda \
         --push-to-hub
 """
