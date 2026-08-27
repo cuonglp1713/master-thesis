@@ -3,7 +3,9 @@
 Mỗi domain chỉ cần khai báo prompt và các giá trị khác biệt trong file training
 riêng. Module này giữ chung data cleaning, deterministic document shuffling,
 IQR, tokenization, QLoRA và Trainer. ``document_mode`` tách riêng đường dữ liệu
-P100 (G+D1+D2) và PMIX P80 (80% có G, 20% không có G); recipe train giữ nguyên.
+P100 (G+D1+D2) và family PMIX ba-docs với tỷ lệ P do config khai báo; recipe
+train giữ nguyên. Legacy mode name của P80 vẫn được hỗ trợ để không đổi config
+hoặc artifact manifest của các run đã hoàn thành.
 """
 
 import argparse
@@ -59,6 +61,7 @@ PMIX_REQUIRED_SOURCE_COLUMNS = ["source_row_id"] + PMIX_DOCUMENT_COLUMNS + [
     "CoT",
     "answer",
 ]
+PMIX_DOCUMENT_MODES = {"raft_pmix_3docs", "raft_pmix_p80_3docs"}
 REQUIRED_COLUMNS = ["context", "question", "CoT", "answer"]
 TRAINING_COLUMNS = REQUIRED_COLUMNS + ["max_length"]
 INVALID_TARGET_VALUES = {
@@ -295,9 +298,9 @@ def get_hf_token():
 
 
 def finalize_runtime_args(args, config):
-    if config.document_mode not in {"q_g_d1_d2", "raft_pmix_p80_3docs"}:
+    if config.document_mode not in {"q_g_d1_d2", *PMIX_DOCUMENT_MODES}:
         raise ValueError(f"document_mode không hỗ trợ: {config.document_mode}")
-    if config.document_mode == "raft_pmix_p80_3docs":
+    if config.document_mode in PMIX_DOCUMENT_MODES:
         if config.mix_gold_percent is None or not 0 < config.mix_gold_percent < 100:
             raise ValueError(
                 "PMIX cần mix_gold_percent nằm trong khoảng (0, 100)."
@@ -647,7 +650,7 @@ def align_scenario_to_canonical_train(
 
 
 def source_columns_for_config(config):
-    if config.document_mode == "raft_pmix_p80_3docs":
+    if config.document_mode in PMIX_DOCUMENT_MODES:
         return PMIX_REQUIRED_SOURCE_COLUMNS
     return REQUIRED_SOURCE_COLUMNS
 
@@ -879,8 +882,8 @@ def _clean_q_g_d1_d2_dataframe(dataset, args):
     return dataframe, cleaning_statistics
 
 
-def _clean_raft_pmix_p80_dataframe(dataset, args, config):
-    """Dựng đúng ba slots cho PMIX: có G hoặc không có G, target giữ nguyên."""
+def _clean_raft_pmix_dataframe(dataset, args, config):
+    """Dựng ba slots cho mọi PMIX P: có/không G, target luôn giữ nguyên."""
     if args.min_question_chars <= 0:
         raise ValueError("--min-question-chars phải lớn hơn 0.")
 
@@ -1018,9 +1021,14 @@ def _clean_raft_pmix_p80_dataframe(dataset, args, config):
 
 
 def clean_and_shuffle_dataframe(dataset, args, config):
-    if config.document_mode == "raft_pmix_p80_3docs":
-        return _clean_raft_pmix_p80_dataframe(dataset, args, config)
+    if config.document_mode in PMIX_DOCUMENT_MODES:
+        return _clean_raft_pmix_dataframe(dataset, args, config)
     return _clean_q_g_d1_d2_dataframe(dataset, args)
+
+
+# Backward-compatible import surface for notebooks/tests written before the PMIX
+# family was generalized. New scenario code must use _clean_raft_pmix_dataframe.
+_clean_raft_pmix_p80_dataframe = _clean_raft_pmix_dataframe
 
 
 def count_token_lengths(dataframe, tokenizer, config, batch_size=256):

@@ -25,6 +25,11 @@ import numpy as np
 from datasets import Dataset, load_dataset
 from sentence_transformers import SentenceTransformer
 
+try:
+    from .raft_pmix_3docs_utils import combine_documents
+except ImportError:
+    from raft_pmix_3docs_utils import combine_documents
+
 
 EMBEDDING_MODEL = "BAAI/bge-m3"
 GOLD_PERCENT = 80
@@ -627,13 +632,6 @@ def select_no_gold_positions(scenario, d3_results, gold_percent, seed):
         key=lambda position: stable_priority(scenario[position]["source_row_id"], seed)
     )
     return set(eligible[:no_gold_count])
-
-
-def combine_documents(documents):
-    return "\n\n".join(
-        f"[Tài liệu {position}]\n{document}"
-        for position, document in enumerate(documents, start=1)
-    )
 
 
 def materialize_pmix(scenario, d3_results, no_gold_positions, args):

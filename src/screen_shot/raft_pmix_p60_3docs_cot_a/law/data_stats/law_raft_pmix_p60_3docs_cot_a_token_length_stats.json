@@ -1,0 +1,73 @@
+{
+  "method": "iqr_upper_fence",
+  "formula": "Q3 + 1.5 * (Q3 - Q1)",
+  "iqr_multiplier": 1.5,
+  "min": 479,
+  "q1": 1593.0,
+  "median": 1775.0,
+  "q3": 1954.0,
+  "max": 3906,
+  "iqr": 361.0,
+  "iqr_upper_fence": 2495.5,
+  "automatic_max_length": 2496,
+  "selected_max_length": 2496,
+  "records_before_filter": 92954,
+  "records_after_iqr": 90371,
+  "records_removed_by_iqr": 2583,
+  "data_cleaning": {
+    "records_initial": 94219,
+    "records_with_empty_common_field": 0,
+    "no_gold_records_with_missing_d3": 0,
+    "records_with_invalid_has_gold": 0,
+    "records_with_placeholder_target": 0,
+    "records_with_short_question": 0,
+    "records_removed_by_quality_rules": 0,
+    "min_question_chars": 10,
+    "deduplicate_enabled": true,
+    "exact_duplicates_removed": 1265,
+    "mix_before_deduplication": {
+      "gold": 56531,
+      "no_gold": 37688
+    },
+    "shuffle_documents_enabled": true,
+    "golden_position_counts": {
+      "0": 37188,
+      "1": 18772,
+      "2": 18545,
+      "3": 18449
+    },
+    "mix_after_deduplication": {
+      "gold": 55766,
+      "no_gold": 37188
+    },
+    "records_after_cleaning": 92954
+  },
+  "mix_after_iqr": {
+    "gold": 54182,
+    "no_gold": 36189,
+    "gold_percent": 59.955074083500236
+  },
+  "pmix_pool_balance": {
+    "gold_percent": 60,
+    "before": {
+      "gold": 54182,
+      "no_gold": 36189,
+      "total": 90371
+    },
+    "after": {
+      "gold": 54180,
+      "no_gold": 36120,
+      "total": 90300
+    },
+    "removed": 71
+  },
+  "records_after_filter": 90300,
+  "records_removed": 2654,
+  "retention_rate": 0.9714482432170751,
+  "dataset_revision": "e7f09e8d45b3ccbd31fb82017bff63b730ecc24a",
+  "canonical_benchmark_dataset": "strongpear/law_QA_with_context_95k_samples_benchmark_split_v1",
+  "canonical_benchmark_revision": "b2455a28d66befa200ab4030440df1515d6e81e1",
+  "domain": "LAW",
+  "dataset": "strongpear/law_raft_pmix_p60_3docs_cot_a_bge_m3",
+  "train_size": 89000
+}

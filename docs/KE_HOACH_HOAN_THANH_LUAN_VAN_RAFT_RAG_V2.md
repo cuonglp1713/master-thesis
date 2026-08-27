@@ -60,6 +60,16 @@ Artifact ledger tạm thời:
 | MEDICAL | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64` | `TBD` | Pending |
 | WIKI | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64` | `TBD` | Pending |
 
+Depth-first LAW scenario ledger cập nhật ngày 27/08/2026:
+
+| Scenario | Dataset revision dùng cho training | Trạng thái LAW | Bước kế tiếp |
+|---|---|---|---|
+| `S2-PMIX80-3DOCS` | `8dfb7ac428ebbf1c64efa41e740b76c1eabc2d8c` | `LAW-PASS`; full epoch và dual artifacts đã pin | MEDICAL/WIKI ở replication queue |
+| `S3-PMIX60-3DOCS` | `e7f09e8d45b3ccbd31fb82017bff63b730ecc24a` (validation revision; chờ user-run revision cuối) | `DATA-READY`; repaired Hub audit và full CPU preflight pass | Người dùng tự chạy repair/push cuối, pin SHA mới rồi chạy full epoch |
+
+Revision P60 cũ `ccf963d9bebbf4b2d8730b2d56a9d71337d75b9c` chỉ còn là
+evidence của materialization ban đầu; tuyệt đối không dùng làm input training.
+
 LAW diagnostic cũ từng giữ `checkpoint-2000`, `checkpoint-11800` và
 `checkpoint-12000`, nhưng không checkpoint nào là `last-full-epoch`. Run đó
 không được dùng làm candidate benchmark. Full run mới là nguồn artifact hợp lệ;
@@ -755,8 +765,7 @@ cho tiếng Việt.
 
 #### Implementation checkpoint data processing ngày 27/08/2026
 
-Data builder P60 đã được triển khai và smoke-test; full LAW materialization vẫn
-`PENDING`:
+Data builder P60 đã được triển khai và smoke-test bằng các file:
 
 ```text
 src/scripts/data_processing_raft_pmix_3docs_common.py
@@ -787,17 +796,97 @@ Smoke end-to-end dùng đúng cached Hub revisions và model `BAAI/bge-m3`:
   no-gold không chứa G đều `PASS`;
 - local evidence `/tmp/law_p60_smoke.parquet`.
 
-Lệnh full run LAW đã chốt:
+Full materialization ban đầu đã push tại revision
+`ccf963d9bebbf4b2d8730b2d56a9d71337d75b9c` và qua audit nội bộ P60, nhưng
+cross-revision audit với P80 phát hiện HNSW rerun không cho D3 signature tuyệt
+đối giống nhau trên cohort chung. Đây là evidence về output của hai run; HNSW
+approximate index dựng lại là nguyên nhân có khả năng cao, chưa được tuyên bố là
+nguyên nhân đã chứng minh.
 
-```bash
-HF_TOKEN=... CUDA_VISIBLE_DEVICES=0 uv run python \
-  src/scripts/raft_pmix_p60_3docs_cot_a/data_processing.py \
-  --domain law --device cuda --push-to-hub
+Repair không retrieval lại được triển khai tại:
+
+```text
+src/scripts/raft_pmix_p60_3docs_cot_a/repair_from_p80.py
 ```
 
-Không truyền `--gold-percent`; wrapper P60 đã cố định giá trị 60. Corpus
-embedding cache được dùng lại nếu metadata/fingerprint khớp; D3 vẫn phải retrieve
-cho 40% cohort nên runtime query sẽ lớn hơn P80.
+Script load exact P80 `8dfb7ac...` và P60 cũ `ccf963...`, không import/load
+SentenceTransformer hoặc FAISS, rồi ghi đè đủ bốn D3 fields và rebuild
+`context` cho toàn bộ `18.844` P80 no-gold IDs. Pre-repair audit tái lập:
+
+| Chỉ số common P80/P60 no-gold | Số row |
+|---|---:|
+| Bất kỳ D3 signature khác | 105 |
+| D3 text/score/corpus index khác | 47 |
+| Retrieval rank khác | 79 |
+| Chỉ khác retrieval rank | 58 |
+
+Một lần validation trong coding session đã push lên cùng private repo trước khi
+người dùng làm rõ rằng lần chạy cuối phải do người dùng thực hiện; Hub history
+của revision cũ vẫn được giữ nguyên. Revision này là evidence hợp lệ cho audit
+và preflight, nhưng chưa thay thế user-run revision cuối:
+
+```text
+strongpear/law_raft_pmix_p60_3docs_cot_a_bge_m3
+revision e7f09e8d45b3ccbd31fb82017bff63b730ecc24a
+```
+
+Local audit trước push và remote audit sau khi reload exact validation revision
+đều `PASS` với cùng kết quả:
+
+```text
+rows=94.219; gold=56.531; no_gold=37.688
+target_mismatch=0; canonical_mismatch=0; sealed_test_leakage=0
+invalid_documents=0; invalid_context=0; invalid_d3_metadata=0
+answer_leakage=0; invalid_provenance=0
+P80 common no-gold=18.844; additional P60-only no-gold=18.844
+common D3 text/score/index/rank mismatch=0
+normalized_duplicates=1.265  # trainer loại trước IQR, không phải audit failure
+```
+
+#### Training preflight LAW P60 ngày 27/08/2026
+
+Common trainer đã tổng quát PMIX semantics thành `raft_pmix_3docs`, đồng thời
+vẫn nhận legacy `raft_pmix_p80_3docs` để không đổi config/output P80. Wrapper
+LAW P60 pin repaired revision tại:
+
+```text
+src/scripts/raft_pmix_p60_3docs_cot_a/training_law.py
+```
+
+Full `--validate-only` trên repaired Hub revision đã qua canonical whitelist,
+token counting toàn prompt, right-padding tokenizer, collator và schedule:
+
+| Chỉ số | LAW P60 |
+|---|---:|
+| Raw repaired / sau normalized dedup | 94.219 / 92.954 |
+| Q1 / median / Q3 | 1.593 / 1.775 / 1.954 |
+| IQR / upper fence / automatic `MAX_LENGTH` | 361 / 2.495,5 / **2.496** |
+| Sau IQR / sau exact pool balance | 90.371 / 90.300 |
+| Train gold / no-gold | 53.400 / 35.600 |
+| Eval gold / no-gold | 780 / 520 |
+| Train / eval / expected updates | 89.000 / 1.300 / 22.250 |
+
+Evidence histogram/JSON nằm tại
+`src/screen_shot/raft_pmix_p60_3docs_cot_a/law/data_stats/`. Không truyền
+`--max-length`; con số `2.496` là kết quả tự động của repaired prompt P60.
+Default runtime vẫn micro-batch/eval `2/2`, GA `2`, effective batch `4`.
+
+Không thêm execution mode GPU riêng cho P60. Wrapper giữ đúng recipe P80 đã
+chạy thành công: micro-batch/eval `2/2`, GA `2`, effective batch `4`; mode
+`--validate-only` dừng trước bước load model/train. Sau khi người dùng tự chạy
+repair/push lần cuối và pin exact SHA mới vào wrapper, lệnh full H200 là:
+
+```bash
+HF_TOKEN=... WANDB_API_KEY=... CUDA_VISIBLE_DEVICES=0 \
+  uv run --frozen python \
+  src/scripts/raft_pmix_p60_3docs_cot_a/training_law.py \
+  --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/law/data_stats
+```
+
+Trạng thái S3 hiện tại là **`DATA-READY / USER FINAL REVISION PENDING`**. SHA
+`e7f09e8...` là revision đã dùng để chứng minh repair/audit và preflight; nếu
+người dùng tạo revision cuối mới thì phải thay pin này trước training. Chưa có
+GPU training P60, W&B run hoặc model artifact nào được tuyên bố hoàn thành.
 
 #### Phase C — audit kết quả và bước kế tiếp đã đăng ký
 
@@ -2120,9 +2209,13 @@ LAW S2 đã full run thành công ngày 27/08/2026. W&B 6xcalhz1; 22.250/22.250 
 
 Quyết định mới: đi depth-first trên LAW. Khi một scenario đạt LAW-PASS (full epoch ổn định, dual artifact, manifest/revision/checksum), được chuyển sang scenario kế tiếp. MEDICAL/WIKI chuyển vào replication queue, không chặn phát triển nhưng tuyệt đối chưa được gọi là kết quả đã đo. Finalist/claim xuyên domain sau này vẫn phải replicate.
 
-Scenario NEXT là S3 `RAFT_PMIX_P60_3DOCS_CoT_A` trên LAW:
+Scenario đang ở gate H200 là S3 `RAFT_PMIX_P60_3DOCS_CoT_A` trên LAW:
 - 60% Q+G+D1+D2 -> original CoT+Answer;
 - 40% Q+D1+D2+D3 -> original CoT+Answer.
 
-Data processing P60 đã implement: common builder src/scripts/data_processing_raft_pmix_3docs_common.py, wrapper src/scripts/raft_pmix_p60_3docs_cot_a/data_processing.py; wrapper P80 vẫn backward-compatible. Tests 18/18 pass và real LAW smoke với BGE-M3 pass 10 rows=6 gold/4 no-gold. Việc kế tiếp là chạy full script để materialize strongpear/law_raft_pmix_p60_3docs_cot_a_bge_m3, audit 60/40 + nested cohort + provenance + leakage=0, rồi mới tổng quát trainer và tính MAX_LENGTH bằng IQR. Không reuse adapter P80; train từ cùng exact base, 89.000 train rows, effective batch4, một epoch/22.250 steps, không early stopping, dual-save. Sau P60 LAW-PASS, scenario đăng ký tiếp là P40 cùng ba document slots. Chỉ sau sweep P={100,80,60,40} mới đổi số distractor hoặc làm no-CoT. Không chọn winner bằng eval loss giữa scenario vì eval mixture khác nhau; selection dùng generation benchmark chung.
+P60 materialization cũ @ ccf963d... có đúng 94.219 rows và 60/40 nhưng không được train vì 105/18.844 common P80 no-gold IDs khác ít nhất một D3 signature (47 khác text/score/index, 58 rank-only). Repair script src/scripts/raft_pmix_p60_3docs_cot_a/repair_from_p80.py copy bốn D3 fields từ exact P80 @ 8dfb7ac... cho đủ 18.844 common IDs, rebuild context và không load BGE-M3/FAISS. Validation revision e7f09e8d45b3ccbd31fb82017bff63b730ecc24a do coding session tạo trước khi người dùng làm rõ quyền chạy cuối; remote reload full audit PASS: 94.219 rows, 56.531 gold, 37.688 no-gold, P60-only no-gold 18.844, target/canonical/leakage/document/D3/provenance errors=0, common text/score/index/rank mismatch=0, normalized duplicate=1.265. Người dùng sẽ tự chạy repair/push cuối và pin SHA mới trước training.
+
+Common trainer src/scripts/training_raft_common.py đã tổng quát mode `raft_pmix_3docs` nhưng giữ legacy P80 mode. LAW wrapper mới là src/scripts/raft_pmix_p60_3docs_cot_a/training_law.py và hiện pin validation revision repaired SHA; nếu user-run tạo SHA mới thì phải cập nhật pin trước training. Full real `--validate-only` PASS: dedup 92.954; Q1/median/Q3=1593/1775/1954; automatic MAX_LENGTH=2496; balanced pool=90.300; train=89.000 exact 53.400 gold/35.600 no-gold; eval=1.300 exact 780/520; effective batch4 và expected updates=22.250; tokenizer right-padding, collator và no-early-stopping/dual-save config pass. Unit/regression discovery hiện 31/31 PASS. Evidence ở src/screen_shot/raft_pmix_p60_3docs_cot_a/law/data_stats/.
+
+Trạng thái S3 là DATA-READY / USER FINAL REVISION PENDING. Việc kế tiếp: người dùng tự chạy repair/push cuối trên server, lấy exact SHA mới, pin SHA đó vào LAW P60 wrapper rồi chạy lại `--validate-only`. Sau preflight pass, chạy full một epoch trên H200 bằng config P80-compatible mặc định micro2/eval2/GA2 từ exact base d04e592..., 89.000 rows/22.250 updates, không early stopping, dual-save best/last. Common trainer không có mode `--gpu-pilot`. Không reuse adapter P80. Sau P60 LAW-PASS, scenario đăng ký tiếp là P40 cùng ba document slots; không chọn winner bằng eval loss giữa các mixture.
 ```
