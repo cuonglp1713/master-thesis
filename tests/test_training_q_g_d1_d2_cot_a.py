@@ -12,6 +12,7 @@ from src.scripts.q_g_d1_d2_cot_a.training_law import CONFIG as LAW_CONFIG
 from src.scripts.training_raft_common import (
     align_scenario_to_canonical_train,
     build_training_arguments,
+    calculate_length_statistics,
     finalize_runtime_args,
     parse_args,
     save_dual_final_artifacts,
@@ -21,6 +22,23 @@ from src.scripts.training_raft_common import (
 
 
 class TrainingPipelineTest(unittest.TestCase):
+    def test_iqr_threshold_has_deterministic_minimum_pool_floor(self):
+        import pandas as pd
+
+        # Q1=2, Q3=4 -> IQR fence=7, nhưng fixed budget cần giữ 9 rows nên
+        # threshold phải tăng đến order statistic 100 thay vì giảm train size.
+        lengths = pd.Series([1, 2, 2, 3, 4, 4, 5, 7, 100, 200])
+        statistics = calculate_length_statistics(
+            lengths,
+            iqr_multiplier=1.5,
+            minimum_records_to_keep=9,
+        )
+        self.assertEqual(statistics["minimum_pool_max_length"], 100)
+        self.assertEqual(statistics["selected_max_length"], 100)
+        self.assertEqual(
+            statistics["method"], "iqr_upper_fence_with_minimum_pool_floor"
+        )
+
     def test_canonical_train_is_exact_whitelist(self):
         scenario = Dataset.from_list(
             [

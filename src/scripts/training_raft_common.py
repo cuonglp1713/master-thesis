@@ -1,11 +1,12 @@
-"""Các hàm dùng chung để train các scenario RAFT ba documents -> CoT + Answer.
+"""Các hàm dùng chung để train các scenario RAFT -> CoT + Answer.
 
 Mỗi domain chỉ cần khai báo prompt và các giá trị khác biệt trong file training
 riêng. Module này giữ chung data cleaning, deterministic document shuffling,
 IQR, tokenization, QLoRA và Trainer. ``document_mode`` tách riêng đường dữ liệu
-P100 (G+D1+D2) và family PMIX ba-docs với tỷ lệ P do config khai báo; recipe
-train giữ nguyên. Legacy mode name của P80 vẫn được hỗ trợ để không đổi config
-hoặc artifact manifest của các run đã hoàn thành.
+P100 (G+D1+D2), family PMIX ba-docs với tỷ lệ P do config khai báo và P100
+năm-docs (G+D1+D2+D3+D4); recipe train giữ nguyên. Legacy mode name của P80
+vẫn được hỗ trợ để không đổi config hoặc artifact manifest của các run đã hoàn
+thành.
 """
 
 import argparse
@@ -63,6 +64,25 @@ PMIX_REQUIRED_SOURCE_COLUMNS = ["source_row_id"] + PMIX_DOCUMENT_COLUMNS + [
     "answer",
 ]
 PMIX_DOCUMENT_MODES = {"raft_pmix_3docs", "raft_pmix_p80_3docs"}
+P100_5DOCS_DOCUMENT_MODE = "raft_p100_5docs"
+P100_5DOCS_DOCUMENT_COLUMNS = PMIX_DOCUMENT_COLUMNS + ["distractor_4"]
+P100_5DOCS_ORDER_LABELS = ("G", "D1", "D2", "D3", "D4")
+P100_5DOCS_REQUIRED_SOURCE_COLUMNS = [
+    "source_row_id",
+    *P100_5DOCS_DOCUMENT_COLUMNS,
+    "context",
+    "has_gold",
+    "gold_percent",
+    "document_count",
+    "document_order",
+    "gold_position",
+    "target_unchanged_from_source",
+    "target_may_reference_removed_gold",
+    "scenario",
+    "question",
+    "CoT",
+    "answer",
+]
 REQUIRED_COLUMNS = ["context", "question", "CoT", "answer"]
 TRAINING_COLUMNS = REQUIRED_COLUMNS + ["max_length"]
 INVALID_TARGET_VALUES = {
@@ -95,6 +115,7 @@ class DomainTrainingConfig:
     train_batch_size: int = TRAIN_BATCH_SIZE
     eval_batch_size: int = EVAL_BATCH_SIZE
     gradient_accumulation_steps: int = GRADIENT_ACCUMULATION_STEPS
+    expected_records_after_deduplication: int | None = None
 
     @property
     def version(self):
@@ -199,7 +220,10 @@ def parse_args(config):
         "--shuffle-documents",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="Xáo trộn ba document slots deterministic như official RAFT.",
+        help=(
+            "Dùng document order deterministic của scenario. Tắt cờ để giữ "
+            "thứ tự canonical G,D1,... (chủ yếu phục vụ ablation/debug)."
+        ),
     )
     parser.add_argument("--max-memory-mb", type=int, default=MAX_MEMORY_MB)
     parser.add_argument(
@@ -299,7 +323,12 @@ def get_hf_token():
 
 
 def finalize_runtime_args(args, config):
-    if config.document_mode not in {"q_g_d1_d2", *PMIX_DOCUMENT_MODES}:
+    supported_document_modes = {
+        "q_g_d1_d2",
+        P100_5DOCS_DOCUMENT_MODE,
+        *PMIX_DOCUMENT_MODES,
+    }
+    if config.document_mode not in supported_document_modes:
         raise ValueError(f"document_mode không hỗ trợ: {config.document_mode}")
     if config.document_mode in PMIX_DOCUMENT_MODES:
         if config.mix_gold_percent is None or not 0 < config.mix_gold_percent < 100:
@@ -672,6 +701,8 @@ def align_scenario_to_canonical_train(
 
 
 def source_columns_for_config(config):
+    if config.document_mode == P100_5DOCS_DOCUMENT_MODE:
+        return P100_5DOCS_REQUIRED_SOURCE_COLUMNS
     if config.document_mode in PMIX_DOCUMENT_MODES:
         return PMIX_REQUIRED_SOURCE_COLUMNS
     return REQUIRED_SOURCE_COLUMNS
@@ -734,7 +765,12 @@ def configure_tokenizer(model_base, model_revision, token):
     return tokenizer
 
 
-def calculate_length_statistics(lengths, iqr_multiplier, manual_max_length=None):
+def calculate_length_statistics(
+    lengths,
+    iqr_multiplier,
+    manual_max_length=None,
+    minimum_records_to_keep=None,
+):
     if iqr_multiplier <= 0:
         raise ValueError("--iqr-multiplier phải lớn hơn 0.")
     if manual_max_length is not None and manual_max_length <= 0:
@@ -745,13 +781,40 @@ def calculate_length_statistics(lengths, iqr_multiplier, manual_max_length=None)
     q3 = float(lengths.quantile(0.75))
     iqr = q3 - q1
     upper_fence = q3 + iqr_multiplier * iqr
-    automatic_max_length = math.ceil(upper_fence)
+    iqr_max_length = math.ceil(upper_fence)
+    minimum_pool_max_length = None
+    if minimum_records_to_keep is not None:
+        if minimum_records_to_keep <= 0:
+            raise ValueError("minimum_records_to_keep phải lớn hơn 0.")
+        if minimum_records_to_keep > len(lengths):
+            raise ValueError(
+                f"Cần giữ tối thiểu {minimum_records_to_keep:,} record nhưng "
+                f"pool trước IQR chỉ có {len(lengths):,}."
+            )
+        # Nth order statistic: threshold nhỏ nhất có thể giữ tối thiểu đúng
+        # train_size + min_eval_size. Ties tại threshold có thể giữ thêm rows.
+        minimum_pool_max_length = int(
+            lengths.nsmallest(minimum_records_to_keep).max()
+        )
+    automatic_max_length = max(
+        iqr_max_length,
+        minimum_pool_max_length or iqr_max_length,
+    )
     selected_max_length = (
         manual_max_length if manual_max_length is not None else automatic_max_length
     )
+    if manual_max_length is not None:
+        method = "manual"
+    elif automatic_max_length > iqr_max_length:
+        method = "iqr_upper_fence_with_minimum_pool_floor"
+    else:
+        method = "iqr_upper_fence"
     return {
-        "method": "manual" if manual_max_length is not None else "iqr_upper_fence",
-        "formula": f"Q3 + {iqr_multiplier} * (Q3 - Q1)",
+        "method": method,
+        "formula": (
+            f"max(ceil(Q3 + {iqr_multiplier} * (Q3 - Q1)), "
+            "minimum length threshold retaining train_size + min_eval_size)"
+        ),
         "iqr_multiplier": iqr_multiplier,
         "min": int(lengths.min()),
         "q1": q1,
@@ -760,6 +823,9 @@ def calculate_length_statistics(lengths, iqr_multiplier, manual_max_length=None)
         "max": int(lengths.max()),
         "iqr": iqr,
         "iqr_upper_fence": upper_fence,
+        "iqr_max_length": iqr_max_length,
+        "minimum_records_to_keep": minimum_records_to_keep,
+        "minimum_pool_max_length": minimum_pool_max_length,
         "automatic_max_length": automatic_max_length,
         "selected_max_length": selected_max_length,
     }
@@ -1042,7 +1108,216 @@ def _clean_raft_pmix_dataframe(dataset, args, config):
     return dataframe, cleaning_statistics
 
 
+def _parse_p100_5docs_order(value):
+    order = tuple(part.strip() for part in str(value).split(","))
+    if len(order) != 5 or set(order) != set(P100_5DOCS_ORDER_LABELS):
+        raise ValueError(
+            "S5 document_order phải là một hoán vị đúng của G,D1,D2,D3,D4; "
+            f"nhận {value!r}."
+        )
+    return order
+
+
+def _clean_raft_p100_5docs_dataframe(dataset, args, config):
+    """Validate contract S5 rồi deduplicate theo components trước khi split.
+
+    ``context`` đã được data-processing shuffle theo ``source_row_id``. Hai
+    source row trùng nội dung có thể có document order khác nhau, vì vậy dùng
+    chuỗi context để deduplicate sẽ bỏ sót semantic duplicates. Identity S5
+    phải dựa trên tập{G,D1,D2,D3,D4} + Q/CoT/Answer và hoàn toàn độc lập
+    với cả document order lẫn tên role/slot trong source metadata. Model chỉ
+    nhìn thấy năm khối ``[Tài liệu n]``, không nhìn thấy nhãn G/D.
+    """
+    if args.min_question_chars <= 0:
+        raise ValueError("--min-question-chars phải lớn hơn 0.")
+
+    dataframe = dataset.select_columns(
+        P100_5DOCS_REQUIRED_SOURCE_COLUMNS
+    ).to_pandas()
+    initial_records = len(dataframe)
+    if dataframe["source_row_id"].duplicated().any():
+        raise ValueError("S5 có source_row_id trùng trước data cleaning.")
+
+    expected_scenario = config.scenario_name
+    invalid_contract = {
+        "scenario": ~dataframe["scenario"].eq(expected_scenario),
+        "has_gold": ~dataframe["has_gold"].eq(True),
+        "gold_percent": ~dataframe["gold_percent"].eq(100),
+        "document_count": ~dataframe["document_count"].eq(5),
+        "target_unchanged_from_source": ~dataframe[
+            "target_unchanged_from_source"
+        ].eq(True),
+        "target_may_reference_removed_gold": ~dataframe[
+            "target_may_reference_removed_gold"
+        ].eq(False),
+    }
+    contract_failures = {
+        name: int(mask.sum())
+        for name, mask in invalid_contract.items()
+        if int(mask.sum())
+    }
+    if contract_failures:
+        raise ValueError(f"S5 metadata contract không hợp lệ: {contract_failures}.")
+
+    quality_columns = P100_5DOCS_DOCUMENT_COLUMNS + [
+        "context",
+        "document_order",
+        "question",
+        "CoT",
+        "answer",
+    ]
+    empty_mask = dataframe[quality_columns].isna().any(axis=1)
+    for column in quality_columns:
+        empty_mask |= dataframe[column].astype(str).str.strip().eq("")
+    cot_normalized = dataframe["CoT"].map(normalize_quality_value)
+    answer_normalized = dataframe["answer"].map(normalize_quality_value)
+    placeholder_mask = cot_normalized.isin(
+        INVALID_TARGET_VALUES
+    ) | answer_normalized.isin(INVALID_TARGET_VALUES)
+    short_question_mask = (
+        dataframe["question"].astype(str).str.strip().str.len()
+        < args.min_question_chars
+    )
+    invalid_quality_mask = empty_mask | placeholder_mask | short_question_mask
+    cleaning_statistics = {
+        "records_initial": initial_records,
+        "records_with_empty_required_field": int(empty_mask.sum()),
+        "records_with_placeholder_target": int(placeholder_mask.sum()),
+        "records_with_short_question": int(short_question_mask.sum()),
+        "records_removed_by_quality_rules": int(invalid_quality_mask.sum()),
+        "min_question_chars": args.min_question_chars,
+    }
+    dataframe = dataframe.loc[~invalid_quality_mask].copy()
+
+    label_to_column = {
+        "G": "golden_context",
+        "D1": "distractor_1",
+        "D2": "distractor_2",
+        "D3": "distractor_3",
+        "D4": "distractor_4",
+    }
+    validated_orders = []
+    for row in dataframe.itertuples(index=False):
+        order = _parse_p100_5docs_order(row.document_order)
+        documents_by_label = {
+            label: getattr(row, column)
+            for label, column in label_to_column.items()
+        }
+        normalized_documents = [
+            normalize_identity_text(documents_by_label[label])
+            for label in P100_5DOCS_ORDER_LABELS
+        ]
+        if len(set(normalized_documents)) != 5:
+            raise ValueError(
+                f"S5 source_row_id={row.source_row_id} có document trùng nhau."
+            )
+        expected_context = combine_documents(
+            [documents_by_label[label] for label in order]
+        )
+        if row.context != expected_context:
+            raise ValueError(
+                f"S5 context/document_order lệch tại source_row_id={row.source_row_id}."
+            )
+        expected_gold_position = order.index("G") + 1
+        if int(row.gold_position) != expected_gold_position:
+            raise ValueError(
+                f"S5 gold_position sai tại source_row_id={row.source_row_id}: "
+                f"expected={expected_gold_position}, actual={row.gold_position}."
+            )
+        validated_orders.append(order)
+    dataframe["validated_document_order"] = validated_orders
+
+    # Sort trước khi keep='first' để canonical representative luôn là row có
+    # source_row_id nhỏ nhất, không phụ thuộc Arrow shard/order khi reload Hub.
+    dataframe = dataframe.sort_values("source_row_id", kind="stable")
+    records_before_deduplication = len(dataframe)
+    duplicate_mask = None
+    if args.deduplicate:
+        # Prompt không biểu diễn role G/D: cả năm documents chỉ mang nhãn
+        # [Tài liệu 1..5]. Một số source duplicate đổi cả G role hoặc D slot,
+        # nên identity phải dùng visible document set thay vì metadata roles.
+        normalized_identity = dataframe[["question", "CoT", "answer"]].copy()
+        for column in normalized_identity.columns:
+            normalized_identity[column] = normalized_identity[column].map(
+                normalize_identity_text
+            )
+        normalized_identity["visible_document_set"] = dataframe[
+            P100_5DOCS_DOCUMENT_COLUMNS
+        ].apply(
+            lambda row: tuple(
+                sorted(normalize_identity_text(value) for value in row)
+            ),
+            axis=1,
+        )
+        duplicate_mask = normalized_identity.duplicated(keep="first")
+        dataframe = dataframe.loc[~duplicate_mask].copy()
+        del normalized_identity
+    duplicates_removed = records_before_deduplication - len(dataframe)
+    cleaning_statistics["deduplicate_enabled"] = args.deduplicate
+    cleaning_statistics["deduplication_identity"] = (
+        "set(G,D1,D2,D3,D4)+question+CoT+answer "
+        "(normalized; visible context order and source roles ignored)"
+    )
+    cleaning_statistics["component_duplicates_removed"] = duplicates_removed
+    # Giữ key cũ để downstream stats/dashboard không phải có special case S5.
+    cleaning_statistics["exact_duplicates_removed"] = duplicates_removed
+
+    full_remote_run = (
+        hasattr(args, "dataset_file")
+        and args.dataset_file is None
+        and getattr(args, "limit", None) is None
+    )
+    expected_after_dedup = config.expected_records_after_deduplication
+    if (
+        full_remote_run
+        and args.deduplicate
+        and expected_after_dedup is not None
+        and len(dataframe) != expected_after_dedup
+    ):
+        raise AssertionError(
+            "S5 component-level dedup count drifted: "
+            f"expected={expected_after_dedup:,}, actual={len(dataframe):,}."
+        )
+
+    combined_contexts = []
+    golden_positions = []
+    for row in dataframe.itertuples(index=False):
+        documents_by_label = {
+            label: getattr(row, column)
+            for label, column in label_to_column.items()
+        }
+        order = (
+            row.validated_document_order
+            if args.shuffle_documents
+            else P100_5DOCS_ORDER_LABELS
+        )
+        combined_contexts.append(
+            combine_documents([documents_by_label[label] for label in order])
+        )
+        golden_positions.append(order.index("G") + 1)
+
+    dataframe["context"] = combined_contexts
+    position_counts = Counter(golden_positions)
+    cleaning_statistics["shuffle_documents_enabled"] = args.shuffle_documents
+    cleaning_statistics["golden_position_counts"] = {
+        str(position): position_counts.get(position, 0) for position in range(1, 6)
+    }
+    cleaning_statistics["records_after_cleaning"] = len(dataframe)
+    dataframe = dataframe[REQUIRED_COLUMNS].reset_index(drop=True)
+
+    print(
+        "Data cleaning S5 P100-5DOCS: "
+        f"{initial_records:,} -> {len(dataframe):,} records; "
+        f"quality removed={cleaning_statistics['records_removed_by_quality_rules']:,}, "
+        f"component duplicates removed={duplicates_removed:,}."
+    )
+    print(f"Golden document positions: {cleaning_statistics['golden_position_counts']}")
+    return dataframe, cleaning_statistics
+
+
 def clean_and_shuffle_dataframe(dataset, args, config):
+    if config.document_mode == P100_5DOCS_DOCUMENT_MODE:
+        return _clean_raft_p100_5docs_dataframe(dataset, args, config)
     if config.document_mode in PMIX_DOCUMENT_MODES:
         return _clean_raft_pmix_dataframe(dataset, args, config)
     return _clean_q_g_d1_d2_dataframe(dataset, args)
@@ -1136,6 +1411,7 @@ def prepare_dataframe(dataset, tokenizer, args, config):
         lengths,
         iqr_multiplier=args.iqr_multiplier,
         manual_max_length=args.max_length,
+        minimum_records_to_keep=args.train_size + args.min_eval_size,
     )
     selected_max_length = statistics["selected_max_length"]
     print(
@@ -1147,6 +1423,12 @@ def prepare_dataframe(dataset, tokenizer, args, config):
         f"IQR upper fence = {statistics['q3']:.2f} + {args.iqr_multiplier} * "
         f"{statistics['iqr']:.2f} = {statistics['iqr_upper_fence']:.2f}"
     )
+    if statistics["method"] == "iqr_upper_fence_with_minimum_pool_floor":
+        print(
+            "IQR thuần không đủ fixed train/eval budget; nâng threshold tối thiểu "
+            f"để giữ >= {statistics['minimum_records_to_keep']:,} record: "
+            f"{statistics['minimum_pool_max_length']:,} token."
+        )
     print(f"MAX_LENGTH được chọn: {selected_max_length} ({statistics['method']}).")
 
     dataframe = dataframe[

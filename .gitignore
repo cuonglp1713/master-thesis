@@ -8,3 +8,5 @@ __pycache__/
 .env
 
 running_scripts.txt
+data_cache/
+models/
