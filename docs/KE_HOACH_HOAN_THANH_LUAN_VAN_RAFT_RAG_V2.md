@@ -753,6 +753,52 @@ cho tiếng Việt.
   `22.250` steps. Finite-loss guard, eval/save cadence và artifact manifest giữ
   nguyên recipe S2.
 
+#### Implementation checkpoint data processing ngày 27/08/2026
+
+Data builder P60 đã được triển khai và smoke-test; full LAW materialization vẫn
+`PENDING`:
+
+```text
+src/scripts/data_processing_raft_pmix_3docs_common.py
+src/scripts/raft_pmix_p80_3docs_cot_a/data_processing.py
+src/scripts/raft_pmix_p60_3docs_cot_a/data_processing.py
+```
+
+Implementation chung tự sinh scenario/output theo P; wrapper P80 bị khóa ở 80
+và wrapper P60 bị khóa ở 60 để tránh vô tình ghi sai dataset dưới tên scenario.
+Default output P60 LAW là:
+
+```text
+strongpear/law_raft_pmix_p60_3docs_cot_a_bge_m3
+```
+
+Regression/unit tests `18/18 PASS`, gồm exact 60/40, original CoT/Answer không
+đổi, D3/provenance chỉ hợp lệ ở no-gold, wrapper mismatch bị reject, P80 không
+đổi naming/behavior và no-gold cohort P80 là strict subset của P60 với cùng
+seed 17.
+
+Smoke end-to-end dùng đúng cached Hub revisions và model `BAAI/bge-m3`:
+
+- LAW source scenario `95.280 -> 94.279` canonical-train rows;
+- quality cleaning `94.279 -> 94.219` eligible rows;
+- smoke 10 QA, corpus 64 unique contexts, flat exact index;
+- D3 tìm đủ `4/4`; output đúng `6 gold / 4 no-gold`;
+- schema, 3-document composition, target flags, source/canonical revisions và
+  no-gold không chứa G đều `PASS`;
+- local evidence `/tmp/law_p60_smoke.parquet`.
+
+Lệnh full run LAW đã chốt:
+
+```bash
+HF_TOKEN=... CUDA_VISIBLE_DEVICES=0 uv run python \
+  src/scripts/raft_pmix_p60_3docs_cot_a/data_processing.py \
+  --domain law --device cuda --push-to-hub
+```
+
+Không truyền `--gold-percent`; wrapper P60 đã cố định giá trị 60. Corpus
+embedding cache được dùng lại nếu metadata/fingerprint khớp; D3 vẫn phải retrieve
+cho 40% cohort nên runtime query sẽ lớn hơn P80.
+
 #### Phase C — audit kết quả và bước kế tiếp đã đăng ký
 
 S3 đạt `LAW-PASS` khi full `22.250` steps, curve không collapse, hai adapter
@@ -1488,7 +1534,7 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 | Train WIKI full epoch S1 | `REPLICATION QUEUE` | Không chặn scenario kế tiếp; giữ exact recipe theo domain |
 | Close S1 ở cấp ba domain | `PENDING CROSS-DOMAIN` | LAW-PASS; chỉ đóng cross-domain sau MEDICAL/WIKI và artifact audit |
 | Scenario `S2-PMIX80-3DOCS` | **`LAW-PASS / REPLICATION QUEUED`** | LAW 22.250/22.250; W&B `6xcalhz1`; best `0,5685167`; hai artifact pin commit/checksum; MEDICAL/WIKI chờ replication |
-| Scenario `S3-PMIX60-3DOCS` | **`NEXT — PLAN FROZEN`** | Tổng quát builder/trainer, materialize+audit LAW P60, rồi full epoch từ cùng base |
+| Scenario `S3-PMIX60-3DOCS` | **`DATA PROCESSING SMOKE PASS / FULL LAW PENDING`** | Common builder + P60 wrapper đã triển khai; 18/18 tests và BGE-M3 real-data smoke pass; chờ materialize+audit full LAW |
 | Scenario `S4-PMIX40-3DOCS` | `PRE-REGISTERED` | Chạy trên LAW sau S3 để đóng sweep P trước khi đổi số distractor |
 
 Các phase phía dưới vẫn là roadmap luận văn rộng hơn. Status trong bảng trên là nguồn sự thật cho công việc đã chạy.
@@ -2078,5 +2124,5 @@ Scenario NEXT là S3 `RAFT_PMIX_P60_3DOCS_CoT_A` trên LAW:
 - 60% Q+G+D1+D2 -> original CoT+Answer;
 - 40% Q+D1+D2+D3 -> original CoT+Answer.
 
-Trước training phải tổng quát builder/trainer khỏi tên hard-code P80, materialize strongpear/law_raft_pmix_p60_3docs_cot_a_bge_m3, mine D3 cho 40%, dùng stable seed17 để P80 no-gold cohort là subset P60, audit 60/40 + provenance + leakage=0, rồi tính lại MAX_LENGTH bằng IQR. Không reuse adapter P80; train từ cùng exact base, 89.000 train rows, effective batch4, một epoch/22.250 steps, không early stopping, dual-save. Sau P60 LAW-PASS, scenario đăng ký tiếp là P40 cùng ba document slots. Chỉ sau sweep P={100,80,60,40} mới đổi số distractor hoặc làm no-CoT. Không chọn winner bằng eval loss giữa scenario vì eval mixture khác nhau; selection dùng generation benchmark chung.
+Data processing P60 đã implement: common builder src/scripts/data_processing_raft_pmix_3docs_common.py, wrapper src/scripts/raft_pmix_p60_3docs_cot_a/data_processing.py; wrapper P80 vẫn backward-compatible. Tests 18/18 pass và real LAW smoke với BGE-M3 pass 10 rows=6 gold/4 no-gold. Việc kế tiếp là chạy full script để materialize strongpear/law_raft_pmix_p60_3docs_cot_a_bge_m3, audit 60/40 + nested cohort + provenance + leakage=0, rồi mới tổng quát trainer và tính MAX_LENGTH bằng IQR. Không reuse adapter P80; train từ cùng exact base, 89.000 train rows, effective batch4, một epoch/22.250 steps, không early stopping, dual-save. Sau P60 LAW-PASS, scenario đăng ký tiếp là P40 cùng ba document slots. Chỉ sau sweep P={100,80,60,40} mới đổi số distractor hoặc làm no-CoT. Không chọn winner bằng eval loss giữa scenario vì eval mixture khác nhau; selection dùng generation benchmark chung.
 ```
