@@ -902,6 +902,72 @@ S3 đạt `LAW-PASS` khi full `22.250` steps, curve không collapse, hai adapter
 4. selection cuối cùng dựa trên benchmark chung, không dựa vào train/eval loss
    giữa các scenario có eval distribution khác nhau.
 
+#### Implementation checkpoint S4 — LAW P40 ngày 27/08/2026
+
+Trong khi LAW P60 đang chạy H200, pipeline kế tiếp đã được triển khai nhưng
+chưa được ghi nhận là dataset/model hoàn thành:
+
+```text
+src/scripts/raft_pmix_p40_3docs_cot_a/data_processing.py
+src/scripts/raft_pmix_p40_3docs_cot_a/training_law.py
+```
+
+P40 vẫn giữ đúng ba document slots và original target:
+
+```text
+40%: Q + G  + D1 + D2 -> original CoT + original Answer
+60%: Q + D1 + D2 + D3 -> original CoT + original Answer
+```
+
+Không mine lại D3 cho cohort dùng chung. Builder pin repaired P60
+`e7f09e8d45b3ccbd31fb82017bff63b730ecc24a` làm parent, copy nguyên
+`distractor_3`, score, corpus index và retrieval rank của mọi P60 no-gold row;
+BGE-M3 chỉ retrieve cohort P40-only. Với 94.219 LAW rows, contract trước full
+run là:
+
+| Thành phần | Số row |
+|---|---:|
+| P40 gold-present | 37.688 |
+| P40 no-gold | 56.531 |
+| No-gold kế thừa nguyên vẹn từ P60 | 37.688 |
+| No-gold mới cần BGE-M3 retrieve | 18.843 |
+
+Builder fail-closed nếu parent revision bị override, cohort/protected
+Q/G/D1/D2/CoT/Answer lệch, common D3 lệch dù chỉ retrieval rank, output sai
+40/60, answer leakage hoặc provenance sai. Sau push, script lấy exact 40-char
+commit SHA, reload chính revision đó từ Hub và audit lại trước khi in training
+gate.
+
+Validation đã chạy tại thời điểm implement:
+
+- `py_compile` và `git diff --check`: pass;
+- full regression suite: **41/41 pass**;
+- full Hub quality gate: 95.280 scenario -> 94.279 canonical train -> 94.219
+  valid; planned 37.688 gold/56.531 no-gold; inherited 37.688 và additional
+  18.843;
+- BGE-M3 + FAISS end-to-end smoke 10 rows: 4 gold/6 no-gold, inherited 4,
+  retrieved mới 2, common D3 text/score/index/rank mismatch=0;
+- chính Parquet smoke đã qua P40 training `--validate-only`, gồm prompt,
+  Llama-3.1 tokenizer right padding, tokenization và collator.
+
+Full materialization LAW:
+
+```bash
+HF_TOKEN=... CUDA_VISIBLE_DEVICES=0 \
+  uv run --frozen python \
+  src/scripts/raft_pmix_p40_3docs_cot_a/data_processing.py \
+  --domain law --device cuda --push-to-hub
+```
+
+Training wrapper cố ý để `DATASET_REVISION=None`, không đọc mutable Hub HEAD.
+Sau khi full data processing in SHA và post-push audit pass, pin SHA vào wrapper
+hoặc truyền `--dataset-revision <40-char-SHA>` để chạy full `--validate-only`.
+Chỉ sau gate đó mới được chạy H200. Recipe mặc định vẫn micro/eval `2/2`, GA2,
+effective batch4, 89.000 train rows, một full epoch, không early stopping và
+dual-save best/last; `MAX_LENGTH` phải được tính lại từ full P40 prompt.
+
+Trạng thái S4: **`IMPLEMENTED + REAL SMOKE PASS / FULL HUB DATASET PENDING`**.
+
 ---
 
 ## 1. Điều chỉnh quan trọng sau thông tin mới
@@ -1623,8 +1689,8 @@ Không dùng item-level bootstrap để giả vờ đã đo uncertainty giữa c
 | Train WIKI full epoch S1 | `REPLICATION QUEUE` | Không chặn scenario kế tiếp; giữ exact recipe theo domain |
 | Close S1 ở cấp ba domain | `PENDING CROSS-DOMAIN` | LAW-PASS; chỉ đóng cross-domain sau MEDICAL/WIKI và artifact audit |
 | Scenario `S2-PMIX80-3DOCS` | **`LAW-PASS / REPLICATION QUEUED`** | LAW 22.250/22.250; W&B `6xcalhz1`; best `0,5685167`; hai artifact pin commit/checksum; MEDICAL/WIKI chờ replication |
-| Scenario `S3-PMIX60-3DOCS` | **`DATA PROCESSING SMOKE PASS / FULL LAW PENDING`** | Common builder + P60 wrapper đã triển khai; 18/18 tests và BGE-M3 real-data smoke pass; chờ materialize+audit full LAW |
-| Scenario `S4-PMIX40-3DOCS` | `PRE-REGISTERED` | Chạy trên LAW sau S3 để đóng sweep P trước khi đổi số distractor |
+| Scenario `S3-PMIX60-3DOCS` | **`DATA READY / LAW H200 RUN IN PROGRESS`** | Repaired Hub revision + full preflight pass; người dùng đang chạy full LAW P60 |
+| Scenario `S4-PMIX40-3DOCS` | **`IMPLEMENTED + REAL SMOKE PASS / FULL HUB DATASET PENDING`** | Pin repaired P60 làm parent; chỉ retrieve 18.843 P40-only D3; 41/41 regression tests pass |
 
 Các phase phía dưới vẫn là roadmap luận văn rộng hơn. Status trong bảng trên là nguồn sự thật cho công việc đã chạy.
 
@@ -2217,5 +2283,7 @@ P60 materialization cũ @ ccf963d... có đúng 94.219 rows và 60/40 nhưng kh�
 
 Common trainer src/scripts/training_raft_common.py đã tổng quát mode `raft_pmix_3docs` nhưng giữ legacy P80 mode. LAW wrapper mới là src/scripts/raft_pmix_p60_3docs_cot_a/training_law.py và hiện pin validation revision repaired SHA; nếu user-run tạo SHA mới thì phải cập nhật pin trước training. Full real `--validate-only` PASS: dedup 92.954; Q1/median/Q3=1593/1775/1954; automatic MAX_LENGTH=2496; balanced pool=90.300; train=89.000 exact 53.400 gold/35.600 no-gold; eval=1.300 exact 780/520; effective batch4 và expected updates=22.250; tokenizer right-padding, collator và no-early-stopping/dual-save config pass. Unit/regression discovery hiện 31/31 PASS. Evidence ở src/screen_shot/raft_pmix_p60_3docs_cot_a/law/data_stats/.
 
-Trạng thái S3 là DATA-READY / USER FINAL REVISION PENDING. Việc kế tiếp: người dùng tự chạy repair/push cuối trên server, lấy exact SHA mới, pin SHA đó vào LAW P60 wrapper rồi chạy lại `--validate-only`. Sau preflight pass, chạy full một epoch trên H200 bằng config P80-compatible mặc định micro2/eval2/GA2 từ exact base d04e592..., 89.000 rows/22.250 updates, không early stopping, dual-save best/last. Common trainer không có mode `--gpu-pilot`. Không reuse adapter P80. Sau P60 LAW-PASS, scenario đăng ký tiếp là P40 cùng ba document slots; không chọn winner bằng eval loss giữa các mixture.
+Trạng thái S3 hiện là DATA READY / LAW H200 RUN IN PROGRESS theo cập nhật của người dùng. Run dùng exact repaired P60 revision, config P80-compatible mặc định micro2/eval2/GA2 từ exact base d04e592..., 89.000 rows/22.250 updates, không early stopping, dual-save best/last. Chưa đánh dấu LAW-PASS cho tới khi full epoch, W&B và hai artifact được audit.
+
+S4 `RAFT_PMIX_P40_3DOCS_CoT_A` đã implement trong lúc chờ P60. P40 pin repaired P60 e7f09e8... làm parent: 37.688 common P60 no-gold IDs phải được copy nguyên bốn D3 fields; chỉ 18.843 P40-only IDs được BGE-M3 retrieve để đạt raw 37.688 gold/56.531 no-gold trên 94.219 rows. Data processing wrapper là src/scripts/raft_pmix_p40_3docs_cot_a/data_processing.py; training wrapper là src/scripts/raft_pmix_p40_3docs_cot_a/training_law.py. Full Hub quality gate, real BGE-M3/FAISS 10-row smoke, P40 training validate-only và 41/41 regression tests đã pass. Full P40 Hub dataset chưa chạy; training wrapper cố ý để DATASET_REVISION=None và bắt buộc pin/truyền exact 40-char SHA sau post-push reload audit. Không chọn winner bằng eval loss giữa các mixture.
 ```

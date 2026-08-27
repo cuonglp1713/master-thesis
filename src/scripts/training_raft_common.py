@@ -15,6 +15,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import unicodedata
 from collections import Counter
@@ -80,7 +81,7 @@ INVALID_TARGET_VALUES = {
 class DomainTrainingConfig:
     domain: str
     dataset_id: str
-    dataset_revision: str
+    dataset_revision: str | None
     train_size: int
     instruction_intro: str
     benchmark_dataset_id: str | None = None
@@ -399,6 +400,27 @@ def require_hf_token_for_upload(args, token):
         raise ValueError(
             "--push-to-hub đang bật nhưng chưa có HF_TOKEN hoặc "
             "HUGGING_FACE_HUB_TOKEN."
+        )
+
+
+def validate_hub_revision_pins(args):
+    """Never train from a mutable dataset HEAD or an ambiguous benchmark revision."""
+    if args.dataset_file:
+        return
+    revisions = {
+        "dataset-revision": args.dataset_revision,
+        "benchmark-dataset-revision": args.benchmark_dataset_revision,
+    }
+    invalid = {
+        name: value
+        for name, value in revisions.items()
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value)
+    }
+    if invalid:
+        raise ValueError(
+            "Hub training bắt buộc pin exact 40-char revisions; "
+            f"invalid={invalid}. Sau data processing, truyền "
+            "--dataset-revision <SHA> rồi mới validate/train."
         )
 
 
@@ -1842,6 +1864,7 @@ def train(args, dataset, tokenizer, token, config):
 def run(config):
     args = finalize_runtime_args(parse_args(config), config)
     token = get_hf_token()
+    validate_hub_revision_pins(args)
     if not args.dataset_file and not args.benchmark_dataset_id:
         raise ValueError(
             "Training từ Hub bắt buộc có --benchmark-dataset-id để loại "

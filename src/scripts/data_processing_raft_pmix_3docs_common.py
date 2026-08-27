@@ -59,6 +59,15 @@ class DomainConfig:
     output_dataset: str
 
 
+@dataclass(frozen=True)
+class ParentPmixConfig:
+    """Pinned parent cohort reused by a lower-P scenario."""
+
+    dataset: str
+    revision: str
+    gold_percent: int
+
+
 DOMAIN_CONFIGS = {
     "law": DomainConfig(
         source_dataset="strongpear/law_QA_with_context_95k_samples",
@@ -94,6 +103,34 @@ DOMAIN_CONFIGS = {
         output_dataset="strongpear/wiki_raft_pmix_p80_3docs_cot_a_bge_m3",
     ),
 }
+
+
+# Lower-P scenarios must inherit every no-gold row and its exact D3 signature
+# from the immediately previous, already-audited scenario.  This prevents a
+# BGE-M3/HNSW rerun from changing text/score/index/rank for shared IDs.
+PARENT_PMIX_CONFIGS = {
+    ("law", 40): ParentPmixConfig(
+        dataset="strongpear/law_raft_pmix_p60_3docs_cot_a_bge_m3",
+        revision="e7f09e8d45b3ccbd31fb82017bff63b730ecc24a",
+        gold_percent=60,
+    ),
+}
+
+
+D3_FIELDS = (
+    "distractor_3",
+    "distractor_3_score",
+    "distractor_3_corpus_index",
+    "distractor_3_retrieval_rank",
+)
+PARENT_PROTECTED_FIELDS = (
+    "question",
+    "golden_context",
+    "distractor_1",
+    "distractor_2",
+    "CoT",
+    "answer",
+)
 
 
 REQUIRED_SCENARIO_COLUMNS = {
@@ -139,6 +176,17 @@ def parse_args(argv=None, default_gold_percent=GOLD_PERCENT):
     parser.add_argument("--benchmark-train-split", default="train")
     parser.add_argument("--benchmark-test-split", default="test")
     parser.add_argument("--output-dataset", default=None)
+    parser.add_argument(
+        "--parent-pmix-dataset",
+        default=None,
+        help=(
+            "Scenario PMIX P cao hơn đã audit. No-gold cohort/D3 của parent "
+            "được giữ nguyên tuyệt đối trong output hiện tại."
+        ),
+    )
+    parser.add_argument("--parent-pmix-revision", default=None)
+    parser.add_argument("--parent-pmix-split", default="train")
+    parser.add_argument("--parent-gold-percent", type=int, default=None)
     parser.add_argument("--embedding-model", default=EMBEDDING_MODEL)
     parser.add_argument(
         "--gold-percent",
@@ -212,11 +260,13 @@ def parse_args(argv=None, default_gold_percent=GOLD_PERCENT):
     parser.add_argument("--scenario-file", default=None)
     parser.add_argument("--benchmark-train-file", default=None)
     parser.add_argument("--benchmark-test-file", default=None)
+    parser.add_argument("--parent-pmix-file", default=None)
     return parser.parse_args(argv)
 
 
 def finalize_args(args):
     config = DOMAIN_CONFIGS[args.domain]
+    parent_config = PARENT_PMIX_CONFIGS.get((args.domain, args.gold_percent))
     args.source_dataset = args.source_dataset or config.source_dataset
     args.source_revision = args.source_revision or config.source_revision
     args.scenario_dataset = args.scenario_dataset or config.scenario_dataset
@@ -226,6 +276,16 @@ def finalize_args(args):
     args.output_dataset = args.output_dataset or build_output_dataset(
         args.domain, args.gold_percent
     )
+    if parent_config is not None:
+        args.parent_pmix_dataset = (
+            args.parent_pmix_dataset or parent_config.dataset
+        )
+        args.parent_pmix_revision = (
+            args.parent_pmix_revision or parent_config.revision
+        )
+        args.parent_gold_percent = (
+            args.parent_gold_percent or parent_config.gold_percent
+        )
     args.scenario_name = build_scenario_name(args.gold_percent)
 
     if not 0 < args.gold_percent < 100:
@@ -245,6 +305,26 @@ def finalize_args(args):
         raise ValueError("--amount phải lớn hơn 0.")
     if args.corpus_amount is not None and args.corpus_amount <= 0:
         raise ValueError("--corpus-amount phải lớn hơn 0.")
+
+    parent_values = (
+        args.parent_pmix_dataset,
+        args.parent_pmix_revision,
+        args.parent_gold_percent,
+    )
+    if any(value is not None for value in parent_values):
+        if any(value is None for value in parent_values):
+            raise ValueError(
+                "Parent PMIX cần đủ dataset, exact revision và gold-percent."
+            )
+        if not args.gold_percent < args.parent_gold_percent < 100:
+            raise ValueError(
+                "Parent PMIX phải có gold-percent lớn hơn scenario hiện tại."
+            )
+    elif args.parent_pmix_file:
+        raise ValueError(
+            "--parent-pmix-file vẫn cần parent dataset/revision/gold-percent "
+            "để ghi provenance rõ ràng."
+        )
     return args
 
 
@@ -267,8 +347,168 @@ def stable_priority(source_row_id, seed):
     return hashlib.sha256(payload).digest()
 
 
+def source_key(source_row_id):
+    return str(source_row_id)
+
+
+def values_equal(left, right):
+    if isinstance(left, float) and isinstance(right, float):
+        if np.isnan(left) and np.isnan(right):
+            return True
+    return left == right
+
+
+def protected_row_hash(row):
+    payload = json.dumps(
+        [row.get(field) for field in PARENT_PROTECTED_FIELDS],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def load_parquet(path):
     return load_dataset("parquet", data_files=str(path), split="train")
+
+
+def load_parent_pmix(args, token):
+    if not args.parent_pmix_dataset:
+        return None
+    if args.parent_pmix_file:
+        return load_parquet(args.parent_pmix_file)
+    return load_dataset(
+        args.parent_pmix_dataset,
+        split=args.parent_pmix_split,
+        revision=args.parent_pmix_revision,
+        token=token,
+    )
+
+
+def build_parent_contract(parent, args):
+    """Validate the pinned parent and keep a compact exact inheritance map."""
+    if parent is None:
+        return None
+    required = {
+        "source_row_id",
+        "has_gold",
+        "gold_percent",
+        "scenario",
+        "context",
+        *D3_FIELDS,
+        *PARENT_PROTECTED_FIELDS,
+    }
+    missing = required.difference(parent.column_names)
+    if missing:
+        raise ValueError(f"Parent PMIX thiếu columns: {sorted(missing)}")
+
+    protected_hashes = {}
+    no_gold_d3 = {}
+    expected_parent_scenario = build_scenario_name(args.parent_gold_percent)
+    for row in parent:
+        key = source_key(row["source_row_id"])
+        if key in protected_hashes:
+            raise ValueError(f"Parent PMIX trùng source_row_id: {key}")
+        if int(row["gold_percent"]) != args.parent_gold_percent:
+            raise ValueError(f"Parent PMIX sai gold_percent tại source_row_id={key}.")
+        if row["scenario"] != expected_parent_scenario:
+            raise ValueError(f"Parent PMIX sai scenario tại source_row_id={key}.")
+
+        protected_hashes[key] = protected_row_hash(row)
+        if row["has_gold"]:
+            if any(row[field] is not None for field in D3_FIELDS):
+                raise ValueError(f"Parent gold row có D3 tại source_row_id={key}.")
+            expected_context = combine_documents(
+                [row["golden_context"], row["distractor_1"], row["distractor_2"]]
+            )
+        else:
+            if any(row[field] is None for field in D3_FIELDS):
+                raise ValueError(f"Parent no-gold row thiếu D3 tại source_row_id={key}.")
+            expected_context = combine_documents(
+                [row["distractor_1"], row["distractor_2"], row["distractor_3"]]
+            )
+            if contains_answer(row["distractor_3"], row["answer"]):
+                raise ValueError(f"Parent D3 chứa answer tại source_row_id={key}.")
+            no_gold_d3[key] = {
+                "text": row["distractor_3"],
+                "score": row["distractor_3_score"],
+                "corpus_index": row["distractor_3_corpus_index"],
+                "retrieval_rank": row["distractor_3_retrieval_rank"],
+            }
+        if row["context"] != expected_context:
+            raise ValueError(f"Parent context sai tại source_row_id={key}.")
+
+    expected_no_gold = round(
+        len(parent) * (100 - args.parent_gold_percent) / 100
+    )
+    if len(no_gold_d3) != expected_no_gold:
+        raise ValueError(
+            "Parent PMIX sai ratio: "
+            f"expected no-gold={expected_no_gold:,}, actual={len(no_gold_d3):,}."
+        )
+    return {
+        "rows": len(parent),
+        "protected_hashes": protected_hashes,
+        "no_gold_d3": no_gold_d3,
+    }
+
+
+def validate_parent_source_alignment(scenario, parent_contract):
+    if parent_contract is None:
+        return
+    scenario_ids = set()
+    for row in scenario:
+        key = source_key(row["source_row_id"])
+        if key in scenario_ids:
+            raise ValueError(f"Scenario trùng source_row_id: {key}")
+        scenario_ids.add(key)
+        if parent_contract["protected_hashes"].get(key) != protected_row_hash(row):
+            raise ValueError(
+                f"Scenario khác protected Q/G/D1/D2/CoT/Answer của parent tại {key}."
+            )
+    parent_ids = set(parent_contract["protected_hashes"])
+    if scenario_ids != parent_ids:
+        raise ValueError(
+            "Scenario và parent PMIX không có cùng source cohort: "
+            f"scenario_only={len(scenario_ids - parent_ids):,}, "
+            f"parent_only={len(parent_ids - scenario_ids):,}."
+        )
+
+
+def select_parent_compatible_smoke_scenario(
+    scenario,
+    parent_contract,
+    amount,
+    parent_gold_percent,
+    child_gold_percent,
+):
+    """Select a small cohort that still has exact parent/child PMIX ratios."""
+    if amount is None or amount >= len(scenario):
+        return scenario
+    parent_no_gold_count = round(amount * (100 - parent_gold_percent) / 100)
+    child_no_gold_count = round(amount * (100 - child_gold_percent) / 100)
+    if child_no_gold_count <= parent_no_gold_count:
+        raise ValueError(
+            "--amount quá nhỏ để smoke test thể hiện strict parent subset; "
+            "hãy tăng amount (khuyến nghị >= 10)."
+        )
+
+    parent_no_gold_ids = set(parent_contract["no_gold_d3"])
+    no_gold_positions = []
+    gold_positions = []
+    for position, source_row_id in enumerate(scenario["source_row_id"]):
+        target = (
+            no_gold_positions
+            if source_key(source_row_id) in parent_no_gold_ids
+            else gold_positions
+        )
+        target.append(position)
+    selected = (
+        no_gold_positions[:parent_no_gold_count]
+        + gold_positions[: amount - parent_no_gold_count]
+    )
+    if len(selected) != amount:
+        raise ValueError("Parent không đủ từng stratum cho smoke-test amount.")
+    return scenario.select(sorted(selected))
 
 
 def load_inputs(args, token):
@@ -568,17 +808,48 @@ def choose_d3(row, corpus_contexts, indices, scores):
     return None
 
 
-def retrieve_no_gold_d3(scenario, corpus_contexts, index, model, args):
-    """Mine D3 theo hash priority và dừng ngay khi đủ no-gold rows."""
+def retrieve_no_gold_d3(
+    scenario,
+    corpus_contexts,
+    index,
+    model,
+    args,
+    prefilled_d3_by_source_id=None,
+):
+    """Reuse parent D3 first, then mine only the additional no-gold cohort."""
     no_gold_count = round(len(scenario) * (100 - args.gold_percent) / 100)
+    prefilled_d3_by_source_id = prefilled_d3_by_source_id or {}
+    results = [None] * len(scenario)
+    no_gold_positions = set()
+    for position, source_row_id in enumerate(scenario["source_row_id"]):
+        inherited = prefilled_d3_by_source_id.get(source_key(source_row_id))
+        if inherited is None:
+            continue
+        results[position] = dict(inherited)
+        no_gold_positions.add(position)
+    if len(no_gold_positions) > no_gold_count:
+        raise ValueError(
+            "Parent no-gold cohort lớn hơn child no-gold budget: "
+            f"parent={len(no_gold_positions):,}, child={no_gold_count:,}."
+        )
+
     candidate_positions = sorted(
-        range(len(scenario)),
+        (
+            position
+            for position in range(len(scenario))
+            if position not in no_gold_positions
+        ),
         key=lambda position: stable_priority(
             scenario[position]["source_row_id"], args.mix_seed
         ),
     )
-    results = [None] * len(scenario)
-    no_gold_positions = set()
+    print(
+        "D3 inheritance: "
+        f"prefilled={len(no_gold_positions):,}; "
+        f"additional_required={no_gold_count - len(no_gold_positions):,}."
+    )
+    if len(no_gold_positions) == no_gold_count:
+        return results, no_gold_positions
 
     for start in range(0, len(candidate_positions), args.query_batch_size):
         positions = candidate_positions[start : start + args.query_batch_size]
@@ -606,7 +877,7 @@ def retrieve_no_gold_d3(scenario, corpus_contexts, index, model, args):
 
         checked = min(start + len(positions), len(candidate_positions))
         print(
-            f"D3 candidate progress: checked={checked:,}/{len(scenario):,}; "
+            f"D3 candidate progress: checked={checked:,}/{len(candidate_positions):,}; "
             f"selected_no_gold={len(no_gold_positions):,}/{no_gold_count:,}"
         )
         if len(no_gold_positions) == no_gold_count:
@@ -653,47 +924,54 @@ def materialize_pmix(scenario, d3_results, no_gold_positions, args):
             documents = [row["distractor_1"], row["distractor_2"], d3["text"]]
             document_order = "D1,D2,D3"
 
-        output_rows.append(
-            {
-                "source_row_id": row["source_row_id"],
-                "question": row["question"],
-                "golden_context": row["golden_context"],
-                "distractor_1": row["distractor_1"],
-                "distractor_2": row["distractor_2"],
-                "distractor_3": d3["text"] if d3 else None,
-                "context": combine_documents(documents),
-                # RAFT no-gold vẫn dùng đúng A*; không từ chối và không rewrite.
-                "CoT": row["CoT"],
-                "answer": row["answer"],
-                "has_gold": has_gold,
-                "gold_percent": args.gold_percent,
-                "document_count": 3,
-                "document_order": document_order,
-                "target_unchanged_from_source": True,
-                "target_may_reference_removed_gold": not has_gold,
-                "distractor_1_score": row.get("distractor_1_score"),
-                "distractor_2_score": row.get("distractor_2_score"),
-                "distractor_3_score": d3["score"] if d3 else None,
-                "distractor_1_corpus_index": row.get("distractor_1_corpus_index"),
-                "distractor_2_corpus_index": row.get("distractor_2_corpus_index"),
-                "distractor_3_corpus_index": d3["corpus_index"] if d3 else None,
-                "distractor_1_retrieval_rank": row.get("distractor_1_retrieval_rank"),
-                "distractor_2_retrieval_rank": row.get("distractor_2_retrieval_rank"),
-                "distractor_3_retrieval_rank": d3["retrieval_rank"] if d3 else None,
-                "retrieval_model": args.embedding_model,
-                "retrieval_top_k": args.top_k,
-                "mix_seed": args.mix_seed,
-                "scenario": getattr(
-                    args, "scenario_name", build_scenario_name(args.gold_percent)
-                ),
-                "source_scenario_dataset": args.scenario_dataset,
-                "source_scenario_revision": args.scenario_revision,
-                "source_corpus_dataset": args.source_dataset,
-                "source_corpus_revision": args.source_revision,
-                "canonical_benchmark_dataset": args.benchmark_dataset,
-                "canonical_benchmark_revision": args.benchmark_revision,
-            }
-        )
+        output_row = {
+            "source_row_id": row["source_row_id"],
+            "question": row["question"],
+            "golden_context": row["golden_context"],
+            "distractor_1": row["distractor_1"],
+            "distractor_2": row["distractor_2"],
+            "distractor_3": d3["text"] if d3 else None,
+            "context": combine_documents(documents),
+            # RAFT no-gold vẫn dùng đúng A*; không từ chối và không rewrite.
+            "CoT": row["CoT"],
+            "answer": row["answer"],
+            "has_gold": has_gold,
+            "gold_percent": args.gold_percent,
+            "document_count": 3,
+            "document_order": document_order,
+            "target_unchanged_from_source": True,
+            "target_may_reference_removed_gold": not has_gold,
+            "distractor_1_score": row.get("distractor_1_score"),
+            "distractor_2_score": row.get("distractor_2_score"),
+            "distractor_3_score": d3["score"] if d3 else None,
+            "distractor_1_corpus_index": row.get("distractor_1_corpus_index"),
+            "distractor_2_corpus_index": row.get("distractor_2_corpus_index"),
+            "distractor_3_corpus_index": d3["corpus_index"] if d3 else None,
+            "distractor_1_retrieval_rank": row.get("distractor_1_retrieval_rank"),
+            "distractor_2_retrieval_rank": row.get("distractor_2_retrieval_rank"),
+            "distractor_3_retrieval_rank": d3["retrieval_rank"] if d3 else None,
+            "retrieval_model": args.embedding_model,
+            "retrieval_top_k": args.top_k,
+            "mix_seed": args.mix_seed,
+            "scenario": getattr(
+                args, "scenario_name", build_scenario_name(args.gold_percent)
+            ),
+            "source_scenario_dataset": args.scenario_dataset,
+            "source_scenario_revision": args.scenario_revision,
+            "source_corpus_dataset": args.source_dataset,
+            "source_corpus_revision": args.source_revision,
+            "canonical_benchmark_dataset": args.benchmark_dataset,
+            "canonical_benchmark_revision": args.benchmark_revision,
+        }
+        if getattr(args, "parent_pmix_dataset", None):
+            output_row.update(
+                {
+                    "parent_pmix_dataset": args.parent_pmix_dataset,
+                    "parent_pmix_revision": args.parent_pmix_revision,
+                    "parent_gold_percent": args.parent_gold_percent,
+                }
+            )
+        output_rows.append(output_row)
     return Dataset.from_list(output_rows)
 
 
@@ -737,6 +1015,13 @@ def validate_output(dataset, args):
             raise AssertionError("Sai source corpus revision.")
         if row["canonical_benchmark_revision"] != args.benchmark_revision:
             raise AssertionError("Sai canonical benchmark revision.")
+        if getattr(args, "parent_pmix_dataset", None):
+            if row.get("parent_pmix_dataset") != args.parent_pmix_dataset:
+                raise AssertionError("Sai parent PMIX dataset provenance.")
+            if row.get("parent_pmix_revision") != args.parent_pmix_revision:
+                raise AssertionError("Sai parent PMIX revision provenance.")
+            if int(row.get("parent_gold_percent")) != args.parent_gold_percent:
+                raise AssertionError("Sai parent PMIX gold-percent provenance.")
 
         if row["has_gold"]:
             documents = [
@@ -771,7 +1056,83 @@ def validate_output(dataset, args):
     )
 
 
-def main(default_gold_percent=GOLD_PERCENT, expected_gold_percent=None, argv=None):
+def validate_parent_inheritance(dataset, parent_contract, args):
+    """Prove parent no-gold is a strict subset with byte-equivalent D3 fields."""
+    if parent_contract is None:
+        return None
+    output_ids = set()
+    output_no_gold_ids = set()
+    parent_no_gold = parent_contract["no_gold_d3"]
+    common_ids = set()
+    d3_mismatches = {field: 0 for field in D3_FIELDS}
+
+    d3_result_keys = {
+        "distractor_3": "text",
+        "distractor_3_score": "score",
+        "distractor_3_corpus_index": "corpus_index",
+        "distractor_3_retrieval_rank": "retrieval_rank",
+    }
+    for row in dataset:
+        key = source_key(row["source_row_id"])
+        if key in output_ids:
+            raise AssertionError(f"Child PMIX trùng source_row_id: {key}")
+        output_ids.add(key)
+        expected_hash = parent_contract["protected_hashes"].get(key)
+        if expected_hash != protected_row_hash(row):
+            raise AssertionError(
+                f"Child thay đổi protected Q/G/D1/D2/CoT/Answer tại {key}."
+            )
+        if not row["has_gold"]:
+            output_no_gold_ids.add(key)
+        inherited = parent_no_gold.get(key)
+        if inherited is None:
+            continue
+        common_ids.add(key)
+        if row["has_gold"]:
+            raise AssertionError(f"Child làm mất parent no-gold membership tại {key}.")
+        for field, result_key in d3_result_keys.items():
+            if not values_equal(row[field], inherited[result_key]):
+                d3_mismatches[field] += 1
+
+    parent_ids = set(parent_contract["protected_hashes"])
+    if not output_ids <= parent_ids:
+        raise AssertionError(
+            f"Child có {len(output_ids - parent_ids):,} IDs nằm ngoài parent cohort."
+        )
+    expected_common = round(
+        len(dataset) * (100 - args.parent_gold_percent) / 100
+    )
+    if len(common_ids) != expected_common:
+        raise AssertionError(
+            "Child subset không giữ exact parent ratio: "
+            f"expected common={expected_common:,}, actual={len(common_ids):,}."
+        )
+    if not common_ids < output_no_gold_ids:
+        raise AssertionError("Parent no-gold IDs phải là strict subset của child no-gold.")
+    failures = {field: count for field, count in d3_mismatches.items() if count}
+    if failures:
+        raise AssertionError(f"Parent/child shared D3 mismatch: {failures}")
+
+    additional = output_no_gold_ids - common_ids
+    statistics = {
+        "parent_common_no_gold": len(common_ids),
+        "additional_child_no_gold": len(additional),
+        "child_no_gold": len(output_no_gold_ids),
+        "d3_mismatches": d3_mismatches,
+    }
+    print(f"Parent inheritance validation: PASS; {statistics}")
+    return statistics
+
+
+def main(
+    default_gold_percent=GOLD_PERCENT,
+    expected_gold_percent=None,
+    expected_output_dataset=None,
+    expected_parent_dataset=None,
+    expected_parent_revision=None,
+    expected_parent_gold_percent=None,
+    argv=None,
+):
     args = finalize_args(parse_args(argv, default_gold_percent))
     if (
         expected_gold_percent is not None
@@ -781,19 +1142,56 @@ def main(default_gold_percent=GOLD_PERCENT, expected_gold_percent=None, argv=Non
             f"Wrapper này dành cho P{expected_gold_percent}; nhận "
             f"--gold-percent={args.gold_percent}. Hãy dùng đúng wrapper scenario."
         )
+    if (
+        expected_output_dataset is not None
+        and args.output_dataset != expected_output_dataset
+    ):
+        raise ValueError(
+            "Wrapper khóa exact output dataset để tránh ghi nhầm scenario: "
+            f"expected={expected_output_dataset}, actual={args.output_dataset}."
+        )
+    expected_parent = (
+        expected_parent_dataset,
+        expected_parent_revision,
+        expected_parent_gold_percent,
+    )
+    actual_parent = (
+        args.parent_pmix_dataset,
+        args.parent_pmix_revision,
+        args.parent_gold_percent,
+    )
+    if (
+        any(value is not None for value in expected_parent)
+        and actual_parent != expected_parent
+    ):
+        raise ValueError(
+            "Wrapper khóa exact parent PMIX để giữ nested cohort/D3: "
+            f"expected={expected_parent}, actual={actual_parent}."
+        )
     token = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_HUB_TOKEN")
+    if args.push_to_hub and not token:
+        raise ValueError(
+            "--push-to-hub cần HF_TOKEN hoặc HUGGING_FACE_HUB_TOKEN."
+        )
 
     print(f"Domain: {args.domain.upper()}")
     print(f"Scenario: {args.scenario_name}")
     print(f"Scenario source: {args.scenario_file or args.scenario_dataset}")
     print(f"Canonical split: {args.benchmark_train_file or args.benchmark_dataset}")
     print(f"Corpus source: {args.source_file or args.source_dataset}")
+    if args.parent_pmix_dataset:
+        print(
+            "Pinned parent PMIX: "
+            f"{args.parent_pmix_file or args.parent_pmix_dataset}@"
+            f"{args.parent_pmix_revision}; P={args.parent_gold_percent}"
+        )
     print(
         f"PMIX: {args.gold_percent}% G+D1+D2 / "
         f"{100 - args.gold_percent}% D1+D2+D3 -> original CoT+Answer"
     )
 
     scenario, canonical_train, canonical_test, source = load_inputs(args, token)
+    parent = load_parent_pmix(args, token)
     validate_scenario_schema(scenario)
     scenario = align_to_canonical_train(
         scenario,
@@ -801,8 +1199,20 @@ def main(default_gold_percent=GOLD_PERCENT, expected_gold_percent=None, argv=Non
         canonical_test,
     )
     scenario = clean_quality_rows(scenario, args.min_question_chars)
+    parent_contract = build_parent_contract(parent, args)
+    validate_parent_source_alignment(scenario, parent_contract)
     if args.amount is not None:
-        scenario = scenario.select(range(min(args.amount, len(scenario))))
+        amount = min(args.amount, len(scenario))
+        if parent_contract is None:
+            scenario = scenario.select(range(amount))
+        else:
+            scenario = select_parent_compatible_smoke_scenario(
+                scenario,
+                parent_contract,
+                amount,
+                args.parent_gold_percent,
+                args.gold_percent,
+            )
         print(f"Smoke-test amount after quality cleaning: {len(scenario):,}")
     if args.validate_quality_only:
         expected_no_gold = round(
@@ -813,6 +1223,22 @@ def main(default_gold_percent=GOLD_PERCENT, expected_gold_percent=None, argv=Non
             f"planned_gold={len(scenario) - expected_no_gold:,}, "
             f"planned_no_gold={expected_no_gold:,}."
         )
+        if parent_contract is not None:
+            selected_ids = {source_key(value) for value in scenario["source_row_id"]}
+            inherited = len(selected_ids.intersection(parent_contract["no_gold_d3"]))
+            expected_inherited = round(
+                len(scenario) * (100 - args.parent_gold_percent) / 100
+            )
+            if inherited != expected_inherited:
+                raise AssertionError(
+                    "Quality-only cohort không giữ exact parent ratio: "
+                    f"expected={expected_inherited}, actual={inherited}."
+                )
+            print(
+                "Parent quality gate: PASS; "
+                f"inherited_no_gold={inherited:,}; "
+                f"additional_planned={expected_no_gold - inherited:,}."
+            )
         return
     corpus_contexts = build_unique_corpus(source, args.corpus_amount)
     print(f"Unique corpus contexts: {len(corpus_contexts):,}")
@@ -826,15 +1252,27 @@ def main(default_gold_percent=GOLD_PERCENT, expected_gold_percent=None, argv=Non
         args,
     )
     index = build_faiss_index(corpus_embeddings, args.index_type)
+    selected_ids = {source_key(value) for value in scenario["source_row_id"]}
+    inherited_d3 = (
+        {
+            key: value
+            for key, value in parent_contract["no_gold_d3"].items()
+            if key in selected_ids
+        }
+        if parent_contract is not None
+        else None
+    )
     d3_results, no_gold_positions = retrieve_no_gold_d3(
         scenario,
         corpus_contexts,
         index,
         model,
         args,
+        prefilled_d3_by_source_id=inherited_d3,
     )
     output = materialize_pmix(scenario, d3_results, no_gold_positions, args)
     validate_output(output, args)
+    validate_parent_inheritance(output, parent_contract, args)
     print(output)
     print(
         output.select_columns(
@@ -847,12 +1285,33 @@ def main(default_gold_percent=GOLD_PERCENT, expected_gold_percent=None, argv=Non
         print(f"Saved local output: {args.output_parquet}")
 
     if args.push_to_hub:
-        output.push_to_hub(
+        commit_info = output.push_to_hub(
             args.output_dataset,
             private=not args.public,
             token=token,
         )
-        print(f"Pushed dataset: {args.output_dataset}")
+        revision = str(getattr(commit_info, "oid", ""))
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise RuntimeError(
+                "Hub push không trả về exact 40-char revision; chưa được phép train."
+            )
+        print(f"Pushed dataset: {args.output_dataset}@{revision}")
+        uploaded = load_dataset(
+            args.output_dataset,
+            split="train",
+            revision=revision,
+            token=token,
+        )
+        validate_output(uploaded, args)
+        validate_parent_inheritance(uploaded, parent_contract, args)
+        print(
+            "Post-push exact-revision reload audit: PASS; "
+            f"rows={len(uploaded):,}; revision={revision}."
+        )
+        print(
+            "Training gate: pin exact revision trên vào P40 training wrapper "
+            "hoặc truyền --dataset-revision <SHA>."
+        )
     else:
         print("Dry run only. Add --push-to-hub to upload the dataset.")
 
