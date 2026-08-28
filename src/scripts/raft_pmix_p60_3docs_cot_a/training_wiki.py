@@ -1,8 +1,7 @@
 """Fine-tune WIKI RAFT PMIX P60: three documents -> original CoT+Answer.
 
-The dataset must be materialized, audited and pinned before this wrapper can
-run.  ``DATASET_REVISION=None`` deliberately rejects mutable Hub HEAD.  Pin the
-exact SHA below, or pass ``--dataset-revision <SHA>`` for preflight/training.
+The dataset revision below passed the full remote output, parent-inheritance
+and sealed-test leakage audit on 29/08/2026.
 """
 
 try:
@@ -15,7 +14,7 @@ except ImportError:
     from training_raft_common import DomainTrainingConfig, run
 
 
-DATASET_REVISION = None
+DATASET_REVISION = "a33fa071ae2ce678bfb11f0df5795dc90be9c3bf"
 
 
 CONFIG = DomainTrainingConfig(

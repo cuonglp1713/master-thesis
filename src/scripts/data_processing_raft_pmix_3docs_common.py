@@ -130,6 +130,16 @@ PARENT_PMIX_CONFIGS = {
         revision="e7f09e8d45b3ccbd31fb82017bff63b730ecc24a",
         gold_percent=60,
     ),
+    ("medical", 40): ParentPmixConfig(
+        dataset="strongpear/medical_raft_pmix_p60_3docs_cot_a_bge_m3",
+        revision="11af22dbb22dd5144dc28cc5b8e167f67a06fcdf",
+        gold_percent=60,
+    ),
+    ("wiki", 40): ParentPmixConfig(
+        dataset="strongpear/wiki_raft_pmix_p60_3docs_cot_a_bge_m3",
+        revision="a33fa071ae2ce678bfb11f0df5795dc90be9c3bf",
+        gold_percent=60,
+    ),
 }
 
 

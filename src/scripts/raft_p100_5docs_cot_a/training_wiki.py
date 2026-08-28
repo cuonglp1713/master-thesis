@@ -1,8 +1,8 @@
 """Fine-tune WIKI S5 P100: Q+G+D1+D2+D3+D4 -> original CoT+Answer.
 
-The five-document WIKI dataset is not on Hub yet.  This wrapper fails closed
-until an audited exact revision is pinned below or passed via
-``--dataset-revision``.  Runtime starts conservatively at micro1/GA4.
+The pinned five-document dataset passed full remote schema/order, protected
+target, retrieval-metadata and sealed-test leakage audits. Runtime starts
+conservatively at micro1/GA4.
 """
 
 try:
@@ -15,7 +15,7 @@ except ImportError:
     from training_raft_common import DomainTrainingConfig, run
 
 
-DATASET_REVISION = None
+DATASET_REVISION = "561f1f0fe19ba602e27e83662a69352c0f3e7764"
 
 
 CONFIG = DomainTrainingConfig(

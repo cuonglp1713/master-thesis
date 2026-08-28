@@ -1,9 +1,7 @@
 """Fine-tune MEDICAL RAFT PMIX P60: three documents -> original CoT+Answer.
 
-The dataset must be materialized, audited and pinned before this wrapper can
-run.  ``DATASET_REVISION=None`` is intentional: mutable Hub HEAD is rejected.
-After data processing prints the exact SHA, pin it below (preferred) or pass
-``--dataset-revision <SHA>`` for the CPU preflight and final H200 run.
+The dataset revision below passed the full remote output, parent-inheritance
+and sealed-test leakage audit on 29/08/2026.
 """
 
 try:
@@ -16,7 +14,7 @@ except ImportError:
     from training_raft_common import DomainTrainingConfig, run
 
 
-DATASET_REVISION = None
+DATASET_REVISION = "11af22dbb22dd5144dc28cc5b8e167f67a06fcdf"
 
 
 CONFIG = DomainTrainingConfig(

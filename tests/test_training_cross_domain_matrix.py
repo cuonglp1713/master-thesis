@@ -50,14 +50,12 @@ READY_CONFIGS = (
     P80_MEDICAL,
     P80_WIKI,
     P60_LAW,
-    P40_LAW,
-    S5_LAW,
-)
-PENDING_DATA_CONFIGS = (
     P60_MEDICAL,
     P60_WIKI,
+    P40_LAW,
     P40_MEDICAL,
     P40_WIKI,
+    S5_LAW,
     S5_MEDICAL,
     S5_WIKI,
 )
@@ -79,14 +77,11 @@ class CrossDomainTrainingMatrixTest(unittest.TestCase):
                 msg=scenario,
             )
 
-    def test_ready_datasets_are_exact_pins_and_pending_datasets_fail_closed(self):
+    def test_all_datasets_are_ready_and_exactly_pinned(self):
         for config in READY_CONFIGS:
             self.assertRegex(config.dataset_revision or "", r"^[0-9a-f]{40}$")
             validate_hub_revision_pins(runtime_args(config))
-        for config in PENDING_DATA_CONFIGS:
-            self.assertIsNone(config.dataset_revision)
-            with self.assertRaisesRegex(ValueError, "exact 40-char revisions"):
-                validate_hub_revision_pins(runtime_args(config))
+        self.assertEqual(len(READY_CONFIGS), 15)
 
     def test_domain_contract_is_consistent_across_scenarios(self):
         expected_train_sizes = {"LAW": 89_000, "MEDICAL": 119_000, "WIKI": 144_000}

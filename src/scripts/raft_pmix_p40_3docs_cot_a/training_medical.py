@@ -1,9 +1,7 @@
 """Fine-tune MEDICAL RAFT PMIX P40: three documents -> original CoT+Answer.
 
-Fail-closed wrapper for the cross-domain replication queue.  Materialize and
-audit the MEDICAL P40 dataset first, then pin its exact revision below or pass
-``--dataset-revision <SHA>``.  MAX_LENGTH is derived by the common trainer from
-the actual token distribution with a PMIX-aware train/eval budget floor.
+The pinned dataset passed the full remote output, exact P60-inheritance and
+sealed-test leakage audit. MAX_LENGTH remains dataset-derived.
 """
 
 try:
@@ -16,7 +14,7 @@ except ImportError:
     from training_raft_common import DomainTrainingConfig, run
 
 
-DATASET_REVISION = None
+DATASET_REVISION = "95769229938395683e5bd3c70f0ea28e71f3b846"
 
 
 CONFIG = DomainTrainingConfig(

@@ -1,8 +1,7 @@
 """Fine-tune WIKI RAFT PMIX P40: three documents -> original CoT+Answer.
 
-Fail-closed wrapper for the cross-domain replication queue.  Materialize and
-audit WIKI P40 first, then pin its exact revision below or pass
-``--dataset-revision <SHA>``.  MAX_LENGTH remains dataset-derived.
+The pinned dataset passed the full remote output, exact P60-inheritance and
+sealed-test leakage audit. MAX_LENGTH remains dataset-derived.
 """
 
 try:
@@ -15,7 +14,7 @@ except ImportError:
     from training_raft_common import DomainTrainingConfig, run
 
 
-DATASET_REVISION = None
+DATASET_REVISION = "81256eb4f5f29457b17ee269050b47f247663c7d"
 
 
 CONFIG = DomainTrainingConfig(

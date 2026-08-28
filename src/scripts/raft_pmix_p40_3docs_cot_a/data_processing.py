@@ -5,15 +5,15 @@ four D3 fields are copied unchanged; BGE-M3 retrieves D3 only for the additional
 20% no-gold cohort.  This prevents the cross-scenario drift found before the P60
 repair.
 
-Each domain must use its own exact P60 parent revision. LAW is pinned in code;
-MEDICAL/WIKI pass the exact P60 SHA printed by their preceding P60 run.
+Each domain uses its own audited exact P60 parent revision. All three parent
+revisions are pinned by the common domain contract.
 
 Memory-safe smoke test (use local fixtures for parent/scenario/canonical/source):
     python src/scripts/raft_pmix_p40_3docs_cot_a/data_processing.py \
         --domain law --amount 10 --corpus-amount 64 --device cpu \
         --index-type flat --output-parquet /tmp/law_p40_smoke.parquet
 
-Full LAW run (MEDICAL/WIKI additionally pass --parent-pmix-revision):
+Full run (change --domain to law/medical/wiki):
     HF_TOKEN=... CUDA_VISIBLE_DEVICES=0 python \
         src/scripts/raft_pmix_p40_3docs_cot_a/data_processing.py \
         --domain law --device cuda --push-to-hub

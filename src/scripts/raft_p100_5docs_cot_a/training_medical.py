@@ -1,9 +1,8 @@
 """Fine-tune MEDICAL S5 P100: Q+G+D1+D2+D3+D4 -> original CoT+Answer.
 
-The five-document MEDICAL dataset is not on Hub yet.  This wrapper therefore
-fails closed until an audited exact revision is pinned below or supplied with
-``--dataset-revision``.  It shares S5 schema/order/semantic-dedup validation
-with LAW and starts at micro-batch 1 / gradient accumulation 4.
+The pinned five-document dataset passed full remote schema/order, protected
+target, retrieval-metadata and sealed-test leakage audits. Runtime starts at
+micro-batch 1 / gradient accumulation 4.
 """
 
 try:
@@ -16,7 +15,7 @@ except ImportError:
     from training_raft_common import DomainTrainingConfig, run
 
 
-DATASET_REVISION = None
+DATASET_REVISION = "25fdaa7cf7f08fbf9178446a8191b617f77142b2"
 
 
 CONFIG = DomainTrainingConfig(

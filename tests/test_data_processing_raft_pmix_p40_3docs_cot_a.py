@@ -139,23 +139,16 @@ class RaftPmixP40DataProcessingTest(unittest.TestCase):
         self.assertEqual(args.parent_pmix_revision, PARENT_PMIX_REVISION)
         self.assertEqual(args.parent_gold_percent, 60)
 
-    def test_medical_and_wiki_p40_fail_closed_until_p60_sha_is_supplied(self):
-        for domain in ("medical", "wiki"):
-            with self.assertRaisesRegex(ValueError, "cần exact P60 parent revision"):
-                finalize_args(
-                    parse_args(
-                        ["--domain", domain],
-                        default_gold_percent=GOLD_PERCENT,
-                    )
-                )
+    def test_all_p40_domains_pin_their_exact_p60_parent(self):
+        expected_revisions = {
+            "law": "e7f09e8d45b3ccbd31fb82017bff63b730ecc24a",
+            "medical": "11af22dbb22dd5144dc28cc5b8e167f67a06fcdf",
+            "wiki": "a33fa071ae2ce678bfb11f0df5795dc90be9c3bf",
+        }
+        for domain, revision in expected_revisions.items():
             args = finalize_args(
                 parse_args(
-                    [
-                        "--domain",
-                        domain,
-                        "--parent-pmix-revision",
-                        "a" * 40,
-                    ],
+                    ["--domain", domain],
                     default_gold_percent=GOLD_PERCENT,
                 )
             )
@@ -163,6 +156,7 @@ class RaftPmixP40DataProcessingTest(unittest.TestCase):
                 args.parent_pmix_dataset,
                 f"strongpear/{domain}_raft_pmix_p60_3docs_cot_a_bge_m3",
             )
+            self.assertEqual(args.parent_pmix_revision, revision)
             self.assertEqual(args.parent_gold_percent, 60)
 
     def test_wrapper_rejects_wrong_p_or_parent_revision_before_loading(self):

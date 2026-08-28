@@ -1,6 +1,6 @@
 # Lệnh chạy training RAFT theo kịch bản và domain
 
-Cập nhật: 28/08/2026.
+Cập nhật: 29/08/2026.
 
 File này thay cho phần ghi chú training rời rạc trong `running_scripts.txt`.
 Các lệnh giả định `HF_TOKEN` và `WANDB_API_KEY` đã có trong environment nên
@@ -23,10 +23,8 @@ thành công trên chính exact dataset revision trước khi bỏ cờ này đ�
   P40 hiện tự suy ra `2.485`; không còn cần override tay.
 - Rolling checkpoint chỉ lưu local. Kết thúc đủ epoch sẽ lưu và upload riêng
   `best-eval-loss` và `last-full-epoch`.
-- `READY` nghĩa là dataset tồn tại và wrapper đã pin exact SHA.
-- `WAITING-DATA` nghĩa là wrapper đã có nhưng cố ý để
-  `DATASET_REVISION=None`. Không chạy command placeholder trước khi dataset
-  được materialize, audit và có exact 40-character SHA.
+- `READY` nghĩa là dataset tồn tại, đã qua full remote audit và wrapper đã pin
+  exact SHA. Cả 15 tổ hợp scenario/domain hiện đều ở trạng thái `READY`.
 
 Baseline cũ `L0-QG` (`Q + G -> CoT + Answer`) đã có ba adapter từ notebook và
 được giữ nguyên để benchmark; ma trận dưới đây là các scenario có Python
@@ -38,9 +36,19 @@ trainer trong pipeline hiện tại, không yêu cầu fine-tune lại baseline 
 |---|---|---|---|
 | `P100-3DOCS` / `Q_G_D1_D2_CoT_A` | READY | READY | READY |
 | `PMIX-P80-3DOCS` | READY | READY | READY |
-| `PMIX-P60-3DOCS` | READY | WAITING-DATA | WAITING-DATA |
-| `PMIX-P40-3DOCS` | READY | WAITING-DATA | WAITING-DATA |
-| `S5-P100-5DOCS` | READY | WAITING-DATA | WAITING-DATA |
+| `PMIX-P60-3DOCS` | READY | READY | READY |
+| `PMIX-P40-3DOCS` | READY | READY | READY |
+| `S5-P100-5DOCS` | READY | READY | READY |
+
+Exact dataset revision matrix:
+
+| Scenario | LAW | MEDICAL | WIKI |
+|---|---|---|---|
+| `P100-3DOCS` | `d9705d3141c5305703ac86dfb00eeae00ae17ad5` | `26e7815c141cccb56ae3a503097c583a460f8f35` | `9cbea8bb61345603e43aa7dc0795900abf6388e7` |
+| `PMIX-P80-3DOCS` | `8dfb7ac428ebbf1c64efa41e740b76c1eabc2d8c` | `4e8120a1d20ef76dab9d7855418ee5a9227dc1be` | `241a6a34b1ad79389f234d6cee29c8e94abaf2af` |
+| `PMIX-P60-3DOCS` | `e7f09e8d45b3ccbd31fb82017bff63b730ecc24a` | `11af22dbb22dd5144dc28cc5b8e167f67a06fcdf` | `a33fa071ae2ce678bfb11f0df5795dc90be9c3bf` |
+| `PMIX-P40-3DOCS` | `fca96ea6fd9948d0a0be0636844554790da1beb4` | `95769229938395683e5bd3c70f0ea28e71f3b846` | `81256eb4f5f29457b17ee269050b47f247663c7d` |
+| `S5-P100-5DOCS` | `62978c379c309c35869598979388eb57c08ca94b` | `25fdaa7cf7f08fbf9178446a8191b617f77142b2` | `561f1f0fe19ba602e27e83662a69352c0f3e7764` |
 
 ## 1. P100-3DOCS — `Q + G + D1 + D2 -> CoT + Answer`
 
@@ -151,38 +159,32 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/law/data_stats
 ```
 
-### MEDICAL — WAITING-DATA
-
-Expected dataset: `strongpear/medical_raft_pmix_p60_3docs_cot_a_bge_m3`.
+### MEDICAL — revision `11af22dbb22dd5144dc28cc5b8e167f67a06fcdf`
 
 ```bash
-# Chỉ dùng sau khi data audit trả exact SHA.
 uv run --frozen python \
   src/scripts/raft_pmix_p60_3docs_cot_a/training_medical.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 11af22dbb22dd5144dc28cc5b8e167f67a06fcdf \
   --validate-only --no-push-to-hub --no-wandb \
   --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/medical/data_stats
 
 CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   src/scripts/raft_pmix_p60_3docs_cot_a/training_medical.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 11af22dbb22dd5144dc28cc5b8e167f67a06fcdf \
   --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/medical/data_stats
 ```
 
-### WIKI — WAITING-DATA
-
-Expected dataset: `strongpear/wiki_raft_pmix_p60_3docs_cot_a_bge_m3`.
+### WIKI — revision `a33fa071ae2ce678bfb11f0df5795dc90be9c3bf`
 
 ```bash
-# Chỉ dùng sau khi data audit trả exact SHA.
 uv run --frozen python src/scripts/raft_pmix_p60_3docs_cot_a/training_wiki.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision a33fa071ae2ce678bfb11f0df5795dc90be9c3bf \
   --validate-only --no-push-to-hub --no-wandb \
   --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/wiki/data_stats
 
 CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   src/scripts/raft_pmix_p60_3docs_cot_a/training_wiki.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision a33fa071ae2ce678bfb11f0df5795dc90be9c3bf \
   --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/wiki/data_stats
 ```
 
@@ -207,38 +209,32 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/law/data_stats
 ```
 
-### MEDICAL — WAITING-DATA
-
-Expected dataset: `strongpear/medical_raft_pmix_p40_3docs_cot_a_bge_m3`.
+### MEDICAL — revision `95769229938395683e5bd3c70f0ea28e71f3b846`
 
 ```bash
-# Chỉ dùng sau khi data audit trả exact SHA.
 uv run --frozen python \
   src/scripts/raft_pmix_p40_3docs_cot_a/training_medical.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 95769229938395683e5bd3c70f0ea28e71f3b846 \
   --validate-only --no-push-to-hub --no-wandb \
   --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/medical/data_stats
 
 CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   src/scripts/raft_pmix_p40_3docs_cot_a/training_medical.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 95769229938395683e5bd3c70f0ea28e71f3b846 \
   --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/medical/data_stats
 ```
 
-### WIKI — WAITING-DATA
-
-Expected dataset: `strongpear/wiki_raft_pmix_p40_3docs_cot_a_bge_m3`.
+### WIKI — revision `81256eb4f5f29457b17ee269050b47f247663c7d`
 
 ```bash
-# Chỉ dùng sau khi data audit trả exact SHA.
 uv run --frozen python src/scripts/raft_pmix_p40_3docs_cot_a/training_wiki.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 81256eb4f5f29457b17ee269050b47f247663c7d \
   --validate-only --no-push-to-hub --no-wandb \
   --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/wiki/data_stats
 
 CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   src/scripts/raft_pmix_p40_3docs_cot_a/training_wiki.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 81256eb4f5f29457b17ee269050b47f247663c7d \
   --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/wiki/data_stats
 ```
 
@@ -258,37 +254,31 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/law/data_stats
 ```
 
-### MEDICAL — WAITING-DATA
-
-Expected dataset: `strongpear/medical_raft_p100_5docs_cot_a_bge_m3`.
+### MEDICAL — revision `25fdaa7cf7f08fbf9178446a8191b617f77142b2`
 
 ```bash
-# Chỉ dùng sau khi data audit trả exact SHA.
 uv run --frozen python src/scripts/raft_p100_5docs_cot_a/training_medical.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 25fdaa7cf7f08fbf9178446a8191b617f77142b2 \
   --validate-only --no-push-to-hub --no-wandb \
   --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/medical/data_stats
 
 CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   src/scripts/raft_p100_5docs_cot_a/training_medical.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 25fdaa7cf7f08fbf9178446a8191b617f77142b2 \
   --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/medical/data_stats
 ```
 
-### WIKI — WAITING-DATA
-
-Expected dataset: `strongpear/wiki_raft_p100_5docs_cot_a_bge_m3`.
+### WIKI — revision `561f1f0fe19ba602e27e83662a69352c0f3e7764`
 
 ```bash
-# Chỉ dùng sau khi data audit trả exact SHA.
 uv run --frozen python src/scripts/raft_p100_5docs_cot_a/training_wiki.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 561f1f0fe19ba602e27e83662a69352c0f3e7764 \
   --validate-only --no-push-to-hub --no-wandb \
   --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/wiki/data_stats
 
 CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   src/scripts/raft_p100_5docs_cot_a/training_wiki.py \
-  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --dataset-revision 561f1f0fe19ba602e27e83662a69352c0f3e7764 \
   --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/wiki/data_stats
 ```
 
