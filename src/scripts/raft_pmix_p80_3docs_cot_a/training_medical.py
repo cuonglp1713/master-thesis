@@ -42,11 +42,6 @@ CONFIG = DomainTrainingConfig(
     version_prefix="RAFT_PMIX_P80_3DOCS_CoT_A",
     mix_gold_percent=80,
     require_complete_canonical_train=False,
-    # MAX_LENGTH=2.807 dài hơn LAW; giảm micro-batch để có VRAM headroom,
-    # tăng GA tương ứng nên effective batch vẫn bằng 4.
-    train_batch_size=1,
-    eval_batch_size=1,
-    gradient_accumulation_steps=4,
 )
 
 

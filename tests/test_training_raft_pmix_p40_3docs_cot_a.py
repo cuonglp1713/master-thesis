@@ -21,6 +21,7 @@ from src.scripts.training_raft_common import (
     MODEL_REVISION,
     balance_pmix_pool,
     build_training_arguments,
+    calculate_pmix_minimum_pool_max_length,
     clean_and_shuffle_dataframe,
     combine_documents,
     finalize_runtime_args,
@@ -63,12 +64,15 @@ class PmixP40TrainingPipelineTest(unittest.TestCase):
         with patch.object(sys, "argv", argv):
             return finalize_runtime_args(parse_args(config), config)
 
-    def test_config_is_p40_but_fails_closed_until_hub_sha_exists(self):
+    def test_config_is_p40_and_pins_audited_hub_sha(self):
         self.assertEqual(
             LAW_P40_CONFIG.dataset_id,
             "strongpear/law_raft_pmix_p40_3docs_cot_a_bge_m3",
         )
-        self.assertIsNone(DATASET_REVISION)
+        self.assertEqual(
+            DATASET_REVISION,
+            "fca96ea6fd9948d0a0be0636844554790da1beb4",
+        )
         self.assertEqual(LAW_P40_CONFIG.mix_gold_percent, 40)
         self.assertEqual(LAW_P40_CONFIG.train_size, 89_000)
         self.assertEqual(LAW_P40_CONFIG.document_mode, "raft_pmix_3docs")
@@ -79,9 +83,27 @@ class PmixP40TrainingPipelineTest(unittest.TestCase):
         self.assertEqual(
             MODEL_REVISION, "d04e592bb4f6aa9cfee91e2e20afa771667e1d4b"
         )
-        with self.assertRaisesRegex(ValueError, "exact 40-char revisions"):
-            validate_hub_revision_pins(self.runtime_args(revision=None))
+        validate_hub_revision_pins(self.runtime_args(revision=None))
         validate_hub_revision_pins(self.runtime_args())
+
+    def test_pmix_length_floor_accounts_for_post_iqr_balance(self):
+        import pandas as pd
+
+        # Overall 5th smallest length is 5, but P40 needs 2 gold + 3 no-gold.
+        # The second gold row is length 100, so a global-only floor would leave
+        # too few gold rows after exact 40/60 pool balancing.
+        dataframe = pd.DataFrame(
+            {
+                "has_gold": [True, True, True, False, False, False, False],
+                "max_length": [1, 100, 101, 2, 3, 4, 5],
+            }
+        )
+        threshold = calculate_pmix_minimum_pool_max_length(
+            dataframe,
+            minimum_records_to_keep=5,
+            mix_gold_percent=40,
+        )
+        self.assertEqual(threshold, 100)
 
     def test_prompt_and_original_targets_follow_same_common_pipeline(self):
         source_rows = [make_row(index, index < 4) for index in range(10)]

@@ -1,0 +1,307 @@
+# Lệnh chạy training RAFT theo kịch bản và domain
+
+Cập nhật: 28/08/2026.
+
+File này thay cho phần ghi chú training rời rạc trong `running_scripts.txt`.
+Các lệnh giả định `HF_TOKEN` và `WANDB_API_KEY` đã có trong environment nên
+không ghi hoặc hard-code secret. Mỗi full run phải chạy `--validate-only`
+thành công trên chính exact dataset revision trước khi bỏ cờ này để train GPU.
+
+## Quy ước chung
+
+- Base model: `meta-llama/Llama-3.1-8B@d04e592bb4f6aa9cfee91e2e20afa771667e1d4b`.
+- Training padding: `right`; QLoRA `r64/alpha256/dropout0.1`; BF16; SDPA;
+  effective batch bằng 4; một full epoch; không early stopping.
+- Tất cả scenario 3DOCS dùng chung `micro2/eval2/GA2`; tất cả scenario
+  5DOCS dùng chung `micro1/eval1/GA4`. Chỉ thay đổi nếu token audit và GPU
+  pilot của một dataset cho thấy thật sự cần thiết.
+- Common trainer tự tính `MAX_LENGTH` từ full prompt distribution. Nếu IQR
+  thuần không đủ `train_size + min_eval_size`, trainer dùng threshold nhỏ nhất
+  giữ đủ budget. Với PMIX, threshold còn phải giữ đủ từng gold/no-gold stratum
+  sau exact-ratio balancing.
+- Không truyền `--max-length` chỉ để copy con số từ domain/scenario khác. LAW
+  P40 hiện tự suy ra `2.485`; không còn cần override tay.
+- Rolling checkpoint chỉ lưu local. Kết thúc đủ epoch sẽ lưu và upload riêng
+  `best-eval-loss` và `last-full-epoch`.
+- `READY` nghĩa là dataset tồn tại và wrapper đã pin exact SHA.
+- `WAITING-DATA` nghĩa là wrapper đã có nhưng cố ý để
+  `DATASET_REVISION=None`. Không chạy command placeholder trước khi dataset
+  được materialize, audit và có exact 40-character SHA.
+
+Baseline cũ `L0-QG` (`Q + G -> CoT + Answer`) đã có ba adapter từ notebook và
+được giữ nguyên để benchmark; ma trận dưới đây là các scenario có Python
+trainer trong pipeline hiện tại, không yêu cầu fine-tune lại baseline cũ.
+
+## Trạng thái dataset
+
+| Scenario | LAW | MEDICAL | WIKI |
+|---|---|---|---|
+| `P100-3DOCS` / `Q_G_D1_D2_CoT_A` | READY | READY | READY |
+| `PMIX-P80-3DOCS` | READY | READY | READY |
+| `PMIX-P60-3DOCS` | READY | WAITING-DATA | WAITING-DATA |
+| `PMIX-P40-3DOCS` | READY | WAITING-DATA | WAITING-DATA |
+| `S5-P100-5DOCS` | READY | WAITING-DATA | WAITING-DATA |
+
+## 1. P100-3DOCS — `Q + G + D1 + D2 -> CoT + Answer`
+
+### LAW — revision `d9705d3141c5305703ac86dfb00eeae00ae17ad5`
+
+```bash
+uv run --frozen python src/scripts/q_g_d1_d2_cot_a/training_law.py \
+  --dataset-revision d9705d3141c5305703ac86dfb00eeae00ae17ad5 \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/q_g_d1_d2_cot_a/law/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/q_g_d1_d2_cot_a/training_law.py \
+  --dataset-revision d9705d3141c5305703ac86dfb00eeae00ae17ad5 \
+  --artifacts-dir src/screen_shot/q_g_d1_d2_cot_a/law/data_stats
+```
+
+### MEDICAL — revision `26e7815c141cccb56ae3a503097c583a460f8f35`
+
+```bash
+uv run --frozen python src/scripts/q_g_d1_d2_cot_a/training_medical.py \
+  --dataset-revision 26e7815c141cccb56ae3a503097c583a460f8f35 \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/q_g_d1_d2_cot_a/medical/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/q_g_d1_d2_cot_a/training_medical.py \
+  --dataset-revision 26e7815c141cccb56ae3a503097c583a460f8f35 \
+  --artifacts-dir src/screen_shot/q_g_d1_d2_cot_a/medical/data_stats
+```
+
+### WIKI — revision `9cbea8bb61345603e43aa7dc0795900abf6388e7`
+
+```bash
+uv run --frozen python src/scripts/q_g_d1_d2_cot_a/training_wiki.py \
+  --dataset-revision 9cbea8bb61345603e43aa7dc0795900abf6388e7 \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/q_g_d1_d2_cot_a/wiki/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/q_g_d1_d2_cot_a/training_wiki.py \
+  --dataset-revision 9cbea8bb61345603e43aa7dc0795900abf6388e7 \
+  --artifacts-dir src/screen_shot/q_g_d1_d2_cot_a/wiki/data_stats
+```
+
+## 2. PMIX-P80-3DOCS
+
+`80%: G+D1+D2`; `20%: D1+D2+D3`; target luôn là original CoT+Answer.
+
+### LAW — revision `8dfb7ac428ebbf1c64efa41e740b76c1eabc2d8c`
+
+```bash
+uv run --frozen python src/scripts/raft_pmix_p80_3docs_cot_a/training_law.py \
+  --dataset-revision 8dfb7ac428ebbf1c64efa41e740b76c1eabc2d8c \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_3docs_cot_a/law/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_3docs_cot_a/training_law.py \
+  --dataset-revision 8dfb7ac428ebbf1c64efa41e740b76c1eabc2d8c \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_3docs_cot_a/law/data_stats
+```
+
+### MEDICAL — revision `4e8120a1d20ef76dab9d7855418ee5a9227dc1be`
+
+```bash
+uv run --frozen python \
+  src/scripts/raft_pmix_p80_3docs_cot_a/training_medical.py \
+  --dataset-revision 4e8120a1d20ef76dab9d7855418ee5a9227dc1be \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_3docs_cot_a/medical/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_3docs_cot_a/training_medical.py \
+  --dataset-revision 4e8120a1d20ef76dab9d7855418ee5a9227dc1be \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_3docs_cot_a/medical/data_stats
+```
+
+### WIKI — revision `241a6a34b1ad79389f234d6cee29c8e94abaf2af`
+
+```bash
+uv run --frozen python src/scripts/raft_pmix_p80_3docs_cot_a/training_wiki.py \
+  --dataset-revision 241a6a34b1ad79389f234d6cee29c8e94abaf2af \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_3docs_cot_a/wiki/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_3docs_cot_a/training_wiki.py \
+  --dataset-revision 241a6a34b1ad79389f234d6cee29c8e94abaf2af \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_3docs_cot_a/wiki/data_stats
+```
+
+## 3. PMIX-P60-3DOCS
+
+`60%: G+D1+D2`; `40%: D1+D2+D3`; target luôn là original CoT+Answer.
+
+### LAW — revision `e7f09e8d45b3ccbd31fb82017bff63b730ecc24a`
+
+```bash
+uv run --frozen python src/scripts/raft_pmix_p60_3docs_cot_a/training_law.py \
+  --dataset-revision e7f09e8d45b3ccbd31fb82017bff63b730ecc24a \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/law/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p60_3docs_cot_a/training_law.py \
+  --dataset-revision e7f09e8d45b3ccbd31fb82017bff63b730ecc24a \
+  --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/law/data_stats
+```
+
+### MEDICAL — WAITING-DATA
+
+Expected dataset: `strongpear/medical_raft_pmix_p60_3docs_cot_a_bge_m3`.
+
+```bash
+# Chỉ dùng sau khi data audit trả exact SHA.
+uv run --frozen python \
+  src/scripts/raft_pmix_p60_3docs_cot_a/training_medical.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/medical/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p60_3docs_cot_a/training_medical.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/medical/data_stats
+```
+
+### WIKI — WAITING-DATA
+
+Expected dataset: `strongpear/wiki_raft_pmix_p60_3docs_cot_a_bge_m3`.
+
+```bash
+# Chỉ dùng sau khi data audit trả exact SHA.
+uv run --frozen python src/scripts/raft_pmix_p60_3docs_cot_a/training_wiki.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/wiki/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p60_3docs_cot_a/training_wiki.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --artifacts-dir src/screen_shot/raft_pmix_p60_3docs_cot_a/wiki/data_stats
+```
+
+## 4. PMIX-P40-3DOCS
+
+`40%: G+D1+D2`; `60%: D1+D2+D3`; target luôn là original CoT+Answer.
+
+### LAW — revision `fca96ea6fd9948d0a0be0636844554790da1beb4`
+
+Không cần truyền `--max-length 2485`; common trainer tự suy ra đúng ngưỡng này
+từ IQR kết hợp exact 40/60 budget floor.
+
+```bash
+uv run --frozen python src/scripts/raft_pmix_p40_3docs_cot_a/training_law.py \
+  --dataset-revision fca96ea6fd9948d0a0be0636844554790da1beb4 \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/law/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p40_3docs_cot_a/training_law.py \
+  --dataset-revision fca96ea6fd9948d0a0be0636844554790da1beb4 \
+  --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/law/data_stats
+```
+
+### MEDICAL — WAITING-DATA
+
+Expected dataset: `strongpear/medical_raft_pmix_p40_3docs_cot_a_bge_m3`.
+
+```bash
+# Chỉ dùng sau khi data audit trả exact SHA.
+uv run --frozen python \
+  src/scripts/raft_pmix_p40_3docs_cot_a/training_medical.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/medical/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p40_3docs_cot_a/training_medical.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/medical/data_stats
+```
+
+### WIKI — WAITING-DATA
+
+Expected dataset: `strongpear/wiki_raft_pmix_p40_3docs_cot_a_bge_m3`.
+
+```bash
+# Chỉ dùng sau khi data audit trả exact SHA.
+uv run --frozen python src/scripts/raft_pmix_p40_3docs_cot_a/training_wiki.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/wiki/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p40_3docs_cot_a/training_wiki.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --artifacts-dir src/screen_shot/raft_pmix_p40_3docs_cot_a/wiki/data_stats
+```
+
+## 5. S5-P100-5DOCS — `Q + G + D1 + D2 + D3 + D4`
+
+### LAW — revision `62978c379c309c35869598979388eb57c08ca94b`
+
+```bash
+uv run --frozen python src/scripts/raft_p100_5docs_cot_a/training_law.py \
+  --dataset-revision 62978c379c309c35869598979388eb57c08ca94b \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/law/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_p100_5docs_cot_a/training_law.py \
+  --dataset-revision 62978c379c309c35869598979388eb57c08ca94b \
+  --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/law/data_stats
+```
+
+### MEDICAL — WAITING-DATA
+
+Expected dataset: `strongpear/medical_raft_p100_5docs_cot_a_bge_m3`.
+
+```bash
+# Chỉ dùng sau khi data audit trả exact SHA.
+uv run --frozen python src/scripts/raft_p100_5docs_cot_a/training_medical.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/medical/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_p100_5docs_cot_a/training_medical.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/medical/data_stats
+```
+
+### WIKI — WAITING-DATA
+
+Expected dataset: `strongpear/wiki_raft_p100_5docs_cot_a_bge_m3`.
+
+```bash
+# Chỉ dùng sau khi data audit trả exact SHA.
+uv run --frozen python src/scripts/raft_p100_5docs_cot_a/training_wiki.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/wiki/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_p100_5docs_cot_a/training_wiki.py \
+  --dataset-revision REPLACE_WITH_EXACT_40_CHAR_SHA \
+  --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/wiki/data_stats
+```
+
+## Checklist trước full GPU run
+
+1. Command `--validate-only` kết thúc bằng `Validation thành công`.
+2. Log in đúng dataset ID và exact revision dự kiến.
+3. Canonical test leakage audit bằng 0.
+4. Sau cleaning/MAX_LENGTH còn đủ configured train size và ít nhất 1.000 eval.
+5. PMIX train/eval giữ exact P/(100-P).
+6. Effective batch vẫn bằng 4 và optimizer-step budget đúng:
+   LAW `22.250`, MEDICAL `29.750`, WIKI `36.000`.
+7. GPU pilot của đúng scenario/domain không OOM và nằm trong VRAM budget:
+   3DOCS dùng `micro2/eval2/GA2`, 5DOCS dùng `micro1/eval1/GA4`.
+8. Rolling output directory không chứa checkpoint của run cũ, trừ khi chủ động
+   dùng `--resume-from-checkpoint` đúng checkpoint.

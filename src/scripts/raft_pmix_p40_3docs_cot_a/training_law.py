@@ -1,18 +1,19 @@
-"""Fine-tune LAW RAFT PMIX P40 after its Hub revision has been audited.
+"""Fine-tune LAW RAFT PMIX P40 from its audited exact Hub revision.
 
 40% records use G+D1+D2 and 60% use D1+D2+D3.  Training keeps the same LAW
 instruction, QLoRA recipe, full-epoch policy, canonical leakage gate and dual
 best/last artifacts as P60.
 
-The dataset does not exist yet, so no mutable Hub HEAD is accepted.  After data
-processing prints the exact commit SHA, run the CPU preflight with:
+The common trainer derives MAX_LENGTH from the full prompt distribution.  Its
+PMIX-aware floor keeps enough rows in both 40/60 strata for 89k train and at
+least 1k eval, so this wrapper no longer needs a hand-written --max-length.
+
+Run the CPU preflight with:
 
     HF_TOKEN=... python \
-        src/scripts/raft_pmix_p40_3docs_cot_a/training_law.py \
-        --dataset-revision <40-char-SHA> --validate-only
+        src/scripts/raft_pmix_p40_3docs_cot_a/training_law.py --validate-only
 
-Then use the same command without ``--validate-only`` on the H200.  Pin the SHA
-in ``DATASET_REVISION`` after the full dataset audit for the final thesis run.
+Then use the same command without ``--validate-only`` on the H200.
 """
 
 try:
@@ -25,8 +26,7 @@ except ImportError:
     from training_raft_common import DomainTrainingConfig, run
 
 
-# Fail closed until data processing has produced and audited an immutable Hub SHA.
-DATASET_REVISION = None
+DATASET_REVISION = "fca96ea6fd9948d0a0be0636844554790da1beb4"
 
 
 CONFIG = DomainTrainingConfig(

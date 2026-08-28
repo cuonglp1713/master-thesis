@@ -159,13 +159,13 @@ class PmixTrainingPipelineTest(unittest.TestCase):
         self.assertEqual(len(dataframe), 1)
         self.assertEqual(statistics["no_gold_records_with_missing_d3"], 1)
 
-    def test_longer_domains_keep_effective_batch_four(self):
+    def test_all_domains_use_same_three_document_batch_recipe(self):
         for config in (MEDICAL_PMIX_CONFIG, WIKI_PMIX_CONFIG):
             with patch.object(sys, "argv", ["check", "--validate-only"]):
                 args = finalize_runtime_args(parse_args(config), config)
-            self.assertEqual(args.train_batch_size, 1)
-            self.assertEqual(args.eval_batch_size, 1)
-            self.assertEqual(args.gradient_accumulation_steps, 4)
+            self.assertEqual(args.train_batch_size, 2)
+            self.assertEqual(args.eval_batch_size, 2)
+            self.assertEqual(args.gradient_accumulation_steps, 2)
             self.assertEqual(
                 args.train_batch_size * args.gradient_accumulation_steps,
                 4,

@@ -39,6 +39,19 @@ class TrainingPipelineTest(unittest.TestCase):
             statistics["method"], "iqr_upper_fence_with_minimum_pool_floor"
         )
 
+    def test_explicit_stratified_floor_overrides_global_order_statistic(self):
+        import pandas as pd
+
+        lengths = pd.Series([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        statistics = calculate_length_statistics(
+            lengths,
+            iqr_multiplier=1.5,
+            minimum_records_to_keep=8,
+            minimum_pool_max_length=100,
+        )
+        self.assertEqual(statistics["minimum_pool_max_length"], 100)
+        self.assertEqual(statistics["selected_max_length"], 100)
+
     def test_canonical_train_is_exact_whitelist(self):
         scenario = Dataset.from_list(
             [

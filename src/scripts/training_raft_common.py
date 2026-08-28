@@ -33,7 +33,6 @@ MODEL_BASE = "meta-llama/Llama-3.1-8B"
 MODEL_REVISION = "d04e592bb4f6aa9cfee91e2e20afa771667e1d4b"
 LORA_RANK = 64
 LORA_ALPHA = 256
-MAX_MEMORY_MB = 40960
 SHUFFLE_SEED = 17
 IQR_MULTIPLIER = 1.5
 EOS_TOKEN = "<|end_of_text|>"
@@ -182,8 +181,9 @@ def parse_args(config):
         type=int,
         default=None,
         help=(
-            "Override thủ công max_length. Mặc định tự tính upper fence "
-            "Q3 + 1.5*IQR từ dataset hiện tại."
+            "Override thủ công max_length. Mặc định lấy upper fence "
+            "Q3 + 1.5*IQR; nếu chưa đủ fixed train/eval budget thì tự nâng "
+            "đến threshold nhỏ nhất phù hợp (theo từng stratum với PMIX)."
         ),
     )
     parser.add_argument(
@@ -225,7 +225,6 @@ def parse_args(config):
             "thứ tự canonical G,D1,... (chủ yếu phục vụ ablation/debug)."
         ),
     )
-    parser.add_argument("--max-memory-mb", type=int, default=MAX_MEMORY_MB)
     parser.add_argument(
         "--train-batch-size",
         type=int,
@@ -353,8 +352,6 @@ def finalize_runtime_args(args, config):
             raise ValueError(f"--{field_name.replace('_', '-')} phải lớn hơn 0.")
     if args.learning_rate <= 0:
         raise ValueError("--learning-rate phải lớn hơn 0.")
-    if args.max_memory_mb <= 0:
-        raise ValueError("--max-memory-mb phải lớn hơn 0.")
     if args.model_base != MODEL_BASE and args.model_revision == MODEL_REVISION:
         # Revision mặc định chỉ thuộc official Meta repo. Cho phép smoke test
         # với model-base khác mà không vô tình gửi SHA không tồn tại.
@@ -480,11 +477,6 @@ def validate_gpu_runtime(args):
     for index in range(gpu_count):
         properties = torch.cuda.get_device_properties(index)
         total_memory_mb = properties.total_memory // (1024 * 1024)
-        if args.max_memory_mb > total_memory_mb:
-            raise ValueError(
-                f"--max-memory-mb={args.max_memory_mb:,} vượt VRAM GPU {index} "
-                f"({total_memory_mb:,} MiB)."
-            )
         print(
             f"GPU {index}: {properties.name}; VRAM={total_memory_mb:,} MiB; "
             f"capability={properties.major}.{properties.minor}"
@@ -770,6 +762,7 @@ def calculate_length_statistics(
     iqr_multiplier,
     manual_max_length=None,
     minimum_records_to_keep=None,
+    minimum_pool_max_length=None,
 ):
     if iqr_multiplier <= 0:
         raise ValueError("--iqr-multiplier phải lớn hơn 0.")
@@ -782,7 +775,6 @@ def calculate_length_statistics(
     iqr = q3 - q1
     upper_fence = q3 + iqr_multiplier * iqr
     iqr_max_length = math.ceil(upper_fence)
-    minimum_pool_max_length = None
     if minimum_records_to_keep is not None:
         if minimum_records_to_keep <= 0:
             raise ValueError("minimum_records_to_keep phải lớn hơn 0.")
@@ -791,11 +783,14 @@ def calculate_length_statistics(
                 f"Cần giữ tối thiểu {minimum_records_to_keep:,} record nhưng "
                 f"pool trước IQR chỉ có {len(lengths):,}."
             )
-        # Nth order statistic: threshold nhỏ nhất có thể giữ tối thiểu đúng
-        # train_size + min_eval_size. Ties tại threshold có thể giữ thêm rows.
-        minimum_pool_max_length = int(
-            lengths.nsmallest(minimum_records_to_keep).max()
-        )
+        if minimum_pool_max_length is None:
+            # Nth order statistic: threshold nhỏ nhất có thể giữ tối thiểu đúng
+            # train_size + min_eval_size. Ties tại threshold có thể giữ thêm rows.
+            minimum_pool_max_length = int(
+                lengths.nsmallest(minimum_records_to_keep).max()
+            )
+        elif minimum_pool_max_length <= 0:
+            raise ValueError("minimum_pool_max_length phải lớn hơn 0.")
     automatic_max_length = max(
         iqr_max_length,
         minimum_pool_max_length or iqr_max_length,
@@ -1396,6 +1391,43 @@ def balance_pmix_pool(dataframe, mix_gold_percent):
     return balanced, statistics
 
 
+def calculate_pmix_minimum_pool_max_length(
+    dataframe,
+    minimum_records_to_keep,
+    mix_gold_percent,
+):
+    """Smallest token threshold retaining an exact-ratio PMIX budget."""
+    if (
+        "has_gold" not in dataframe.columns
+        or "max_length" not in dataframe.columns
+    ):
+        raise ValueError("PMIX length floor cần cột has_gold và max_length.")
+    if not 0 < mix_gold_percent < 100:
+        raise ValueError("mix_gold_percent phải nằm trong khoảng (0, 100).")
+    if minimum_records_to_keep <= 0:
+        raise ValueError("minimum_records_to_keep phải lớn hơn 0.")
+    if minimum_records_to_keep * mix_gold_percent % 100 != 0:
+        raise ValueError(
+            "train_size + min_eval_size phải biểu diễn exact PMIX ratio: "
+            f"total={minimum_records_to_keep:,}, P={mix_gold_percent}."
+        )
+
+    minimum_gold = minimum_records_to_keep * mix_gold_percent // 100
+    minimum_no_gold = minimum_records_to_keep - minimum_gold
+    gold_lengths = dataframe.loc[dataframe["has_gold"], "max_length"]
+    no_gold_lengths = dataframe.loc[~dataframe["has_gold"], "max_length"]
+    if len(gold_lengths) < minimum_gold or len(no_gold_lengths) < minimum_no_gold:
+        raise ValueError(
+            "PMIX pool trước IQR không đủ fixed train/eval budget theo "
+            f"stratum: cần gold/no-gold={minimum_gold:,}/{minimum_no_gold:,}, "
+            f"hiện có={len(gold_lengths):,}/{len(no_gold_lengths):,}."
+        )
+    return max(
+        int(gold_lengths.nsmallest(minimum_gold).max()),
+        int(no_gold_lengths.nsmallest(minimum_no_gold).max()),
+    )
+
+
 def prepare_dataframe(dataset, tokenizer, args, config):
     dataframe, cleaning_statistics = clean_and_shuffle_dataframe(
         dataset, args, config
@@ -1407,11 +1439,24 @@ def prepare_dataframe(dataset, tokenizer, args, config):
 
     before_filter = len(dataframe)
     lengths = dataframe["max_length"]
+    minimum_records_to_keep = args.train_size + args.min_eval_size
+    minimum_pool_max_length = None
+    if config.mix_gold_percent is not None:
+        # PMIX còn được balance về exact P/(100-P) sau length filtering. Nth
+        # threshold của toàn pool có thể đủ 90k rows nhưng thiếu một stratum,
+        # khiến balance loại pool xuống dưới train+eval budget (đã xảy ra ở
+        # LAW P40: IQR 2.482 giữ 90.127 nhưng balanced pool chỉ còn 89.950).
+        minimum_pool_max_length = calculate_pmix_minimum_pool_max_length(
+            dataframe,
+            minimum_records_to_keep,
+            config.mix_gold_percent,
+        )
     statistics = calculate_length_statistics(
         lengths,
         iqr_multiplier=args.iqr_multiplier,
         manual_max_length=args.max_length,
-        minimum_records_to_keep=args.train_size + args.min_eval_size,
+        minimum_records_to_keep=minimum_records_to_keep,
+        minimum_pool_max_length=minimum_pool_max_length,
     )
     selected_max_length = statistics["selected_max_length"]
     print(
@@ -1425,8 +1470,9 @@ def prepare_dataframe(dataset, tokenizer, args, config):
     )
     if statistics["method"] == "iqr_upper_fence_with_minimum_pool_floor":
         print(
-            "IQR thuần không đủ fixed train/eval budget; nâng threshold tối thiểu "
-            f"để giữ >= {statistics['minimum_records_to_keep']:,} record: "
+            "IQR thuần không đủ fixed train/eval budget cho toàn pool hoặc "
+            "PMIX strata; nâng threshold tối thiểu để giữ >= "
+            f"{statistics['minimum_records_to_keep']:,} record: "
             f"{statistics['minimum_pool_max_length']:,} token."
         )
     print(f"MAX_LENGTH được chọn: {selected_max_length} ({statistics['method']}).")
@@ -1734,9 +1780,6 @@ def build_qlora_model(args, tokenizer, token):
         quantization_config=quantization_config,
         device_map="auto",
         attn_implementation=args.attn_implementation,
-        max_memory={
-            index: f"{args.max_memory_mb}MB" for index in range(gpu_count)
-        },
         token=token,
     )
     model.config.pad_token_id = tokenizer.pad_token_id
