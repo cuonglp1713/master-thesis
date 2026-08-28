@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from datasets import Dataset
 
 from src.scripts.data_processing_raft_pmix_3docs_common import (
+    PARENT_PMIX_CONFIGS,
     build_output_dataset,
     build_scenario_name,
     finalize_args,
@@ -54,6 +55,7 @@ def make_args(gold_percent):
         gold_percent=gold_percent,
         scenario_name=build_scenario_name(gold_percent),
         embedding_model="BAAI/bge-m3",
+        embedding_revision="5617a9f61b028005a4858fdac845db406aefb181",
         top_k=10,
         mix_seed=17,
         source_dataset="org/source",
@@ -78,6 +80,27 @@ class RaftPmixP60DataProcessingTest(unittest.TestCase):
             "strongpear/law_raft_pmix_p60_3docs_cot_a_bge_m3",
         )
         self.assertEqual(args.output_dataset, build_output_dataset("law", 60))
+        parent = PARENT_PMIX_CONFIGS[("law", 60)]
+        self.assertEqual(args.parent_pmix_dataset, parent.dataset)
+        self.assertEqual(args.parent_pmix_revision, parent.revision)
+        self.assertEqual(args.parent_gold_percent, 80)
+
+    def test_all_p60_domains_pin_their_exact_p80_parent(self):
+        for domain in ("law", "medical", "wiki"):
+            args = finalize_args(
+                parse_args(
+                    ["--domain", domain],
+                    default_gold_percent=GOLD_PERCENT,
+                )
+            )
+            parent = PARENT_PMIX_CONFIGS[(domain, 60)]
+            self.assertEqual(args.parent_pmix_dataset, parent.dataset)
+            self.assertEqual(args.parent_pmix_revision, parent.revision)
+            self.assertEqual(args.parent_gold_percent, 80)
+            self.assertEqual(
+                args.output_dataset,
+                build_output_dataset(domain, 60),
+            )
 
     def test_p60_wrapper_rejects_a_different_p(self):
         with self.assertRaisesRegex(ValueError, "dành cho P60"):

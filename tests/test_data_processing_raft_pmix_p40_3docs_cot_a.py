@@ -62,6 +62,7 @@ def make_args(gold_percent, with_parent=False):
         "gold_percent": gold_percent,
         "scenario_name": build_scenario_name(gold_percent),
         "embedding_model": "BAAI/bge-m3",
+        "embedding_revision": "5617a9f61b028005a4858fdac845db406aefb181",
         "top_k": 10,
         "batch_size": 4,
         "query_batch_size": 32,
@@ -138,6 +139,32 @@ class RaftPmixP40DataProcessingTest(unittest.TestCase):
         self.assertEqual(args.parent_pmix_revision, PARENT_PMIX_REVISION)
         self.assertEqual(args.parent_gold_percent, 60)
 
+    def test_medical_and_wiki_p40_fail_closed_until_p60_sha_is_supplied(self):
+        for domain in ("medical", "wiki"):
+            with self.assertRaisesRegex(ValueError, "cần exact P60 parent revision"):
+                finalize_args(
+                    parse_args(
+                        ["--domain", domain],
+                        default_gold_percent=GOLD_PERCENT,
+                    )
+                )
+            args = finalize_args(
+                parse_args(
+                    [
+                        "--domain",
+                        domain,
+                        "--parent-pmix-revision",
+                        "a" * 40,
+                    ],
+                    default_gold_percent=GOLD_PERCENT,
+                )
+            )
+            self.assertEqual(
+                args.parent_pmix_dataset,
+                f"strongpear/{domain}_raft_pmix_p60_3docs_cot_a_bge_m3",
+            )
+            self.assertEqual(args.parent_gold_percent, 60)
+
     def test_wrapper_rejects_wrong_p_or_parent_revision_before_loading(self):
         with self.assertRaisesRegex(ValueError, "dành cho P40"):
             p40_main(["--gold-percent", "60", "--validate-quality-only"])
@@ -149,7 +176,7 @@ class RaftPmixP40DataProcessingTest(unittest.TestCase):
                     "--validate-quality-only",
                 ]
             )
-        with self.assertRaisesRegex(ValueError, "khóa exact output dataset"):
+        with self.assertRaisesRegex(ValueError, "benchmark/output contract"):
             p40_main(
                 [
                     "--output-dataset",

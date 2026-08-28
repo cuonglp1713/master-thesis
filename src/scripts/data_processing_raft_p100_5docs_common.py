@@ -126,6 +126,34 @@ DOMAIN_CONFIGS = {
         expected_clean_rows=94_219,
         expected_test_rows=1_000,
     ),
+    "medical": DomainConfig(
+        source_dataset="strongpear/medical_QA_with_context_120k_samples",
+        source_revision="a7194d0c7d4d559332fc204562bd1456ed0dd9f5",
+        p100_dataset="strongpear/medical_q_g_d1_d2_cot_a_bge_m3",
+        p100_revision="26e7815c141cccb56ae3a503097c583a460f8f35",
+        benchmark_dataset=(
+            "strongpear/medical_QA_with_context_120k_samples_benchmark_split_v1"
+        ),
+        benchmark_revision="83aabb4edeab1122730579f5453597ec5bcf0bd8",
+        output_dataset="strongpear/medical_raft_p100_5docs_cot_a_bge_m3",
+        expected_canonical_train_rows=121_356,
+        expected_clean_rows=121_205,
+        expected_test_rows=1_000,
+    ),
+    "wiki": DomainConfig(
+        source_dataset="strongpear/wiki_QA_with_context_150k_samples",
+        source_revision="3e4b3be1362920c444ad05c6bb6a122d1e1c98bf",
+        p100_dataset="strongpear/wiki_q_g_d1_d2_cot_a_bge_m3",
+        p100_revision="9cbea8bb61345603e43aa7dc0795900abf6388e7",
+        benchmark_dataset=(
+            "strongpear/wiki_QA_with_context_150k_samples_benchmark_split_v1"
+        ),
+        benchmark_revision="f360e2fd772baa64cd11415c2317caabdfb41388",
+        output_dataset="strongpear/wiki_raft_p100_5docs_cot_a_bge_m3",
+        expected_canonical_train_rows=146_507,
+        expected_clean_rows=145_757,
+        expected_test_rows=1_000,
+    ),
 }
 
 
@@ -295,7 +323,7 @@ def validate_wrapper_contract(args, expected_config=None):
     )
     if actual != expected:
         raise ValueError(
-            "Wrapper khóa exact LAW source/P100/benchmark/output contract; "
+            "Wrapper khóa exact domain source/P100/benchmark/output contract; "
             f"expected={expected}, actual={actual}."
         )
 
@@ -1027,14 +1055,16 @@ def enforce_expected_remote_counts(
     actual = (len(canonical_train), len(canonical_test), len(cleaned))
     if all(value is not None for value in expected) and actual != expected:
         raise AssertionError(
-            "Exact pinned LAW counts drifted before retrieval: "
+            f"Exact pinned {args.domain.upper()} counts drifted before retrieval: "
             f"expected train/test/clean={expected}, actual={actual}."
         )
 
 
 def main(argv=None, expected_config=None):
     args = finalize_args(parse_args(argv))
-    validate_wrapper_contract(args, expected_config)
+    validate_wrapper_contract(
+        args, expected_config or DOMAIN_CONFIGS[args.domain]
+    )
     validate_hub_revision_pins(args)
     token = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_HUB_TOKEN")
     if args.push_to_hub and not token:

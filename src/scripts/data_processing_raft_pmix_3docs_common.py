@@ -32,6 +32,7 @@ except ImportError:
 
 
 EMBEDDING_MODEL = "BAAI/bge-m3"
+EMBEDDING_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
 GOLD_PERCENT = 80
 MIX_SEED = 17
 SCENARIO = "RAFT_PMIX_P80_3DOCS_CoT_A"
@@ -109,6 +110,21 @@ DOMAIN_CONFIGS = {
 # from the immediately previous, already-audited scenario.  This prevents a
 # BGE-M3/HNSW rerun from changing text/score/index/rank for shared IDs.
 PARENT_PMIX_CONFIGS = {
+    ("law", 60): ParentPmixConfig(
+        dataset="strongpear/law_raft_pmix_p80_3docs_cot_a_bge_m3",
+        revision="8dfb7ac428ebbf1c64efa41e740b76c1eabc2d8c",
+        gold_percent=80,
+    ),
+    ("medical", 60): ParentPmixConfig(
+        dataset="strongpear/medical_raft_pmix_p80_3docs_cot_a_bge_m3",
+        revision="4e8120a1d20ef76dab9d7855418ee5a9227dc1be",
+        gold_percent=80,
+    ),
+    ("wiki", 60): ParentPmixConfig(
+        dataset="strongpear/wiki_raft_pmix_p80_3docs_cot_a_bge_m3",
+        revision="241a6a34b1ad79389f234d6cee29c8e94abaf2af",
+        gold_percent=80,
+    ),
     ("law", 40): ParentPmixConfig(
         dataset="strongpear/law_raft_pmix_p60_3docs_cot_a_bge_m3",
         revision="e7f09e8d45b3ccbd31fb82017bff63b730ecc24a",
@@ -188,6 +204,7 @@ def parse_args(argv=None, default_gold_percent=GOLD_PERCENT):
     parser.add_argument("--parent-pmix-split", default="train")
     parser.add_argument("--parent-gold-percent", type=int, default=None)
     parser.add_argument("--embedding-model", default=EMBEDDING_MODEL)
+    parser.add_argument("--embedding-revision", default=EMBEDDING_REVISION)
     parser.add_argument(
         "--gold-percent",
         type=int,
@@ -286,6 +303,14 @@ def finalize_args(args):
         args.parent_gold_percent = (
             args.parent_gold_percent or parent_config.gold_percent
         )
+    required_parent_gold_percent = {60: 80, 40: 60}.get(args.gold_percent)
+    if required_parent_gold_percent is not None and parent_config is None:
+        args.parent_pmix_dataset = args.parent_pmix_dataset or build_output_dataset(
+            args.domain, required_parent_gold_percent
+        )
+        args.parent_gold_percent = (
+            args.parent_gold_percent or required_parent_gold_percent
+        )
     args.scenario_name = build_scenario_name(args.gold_percent)
 
     if not 0 < args.gold_percent < 100:
@@ -311,6 +336,12 @@ def finalize_args(args):
         args.parent_pmix_revision,
         args.parent_gold_percent,
     )
+    if required_parent_gold_percent is not None and args.parent_pmix_revision is None:
+        raise ValueError(
+            f"P{args.gold_percent} {args.domain.upper()} cần exact P"
+            f"{required_parent_gold_percent} parent revision. Chạy parent trước rồi "
+            "truyền --parent-pmix-revision <40-char-SHA>."
+        )
     if any(value is not None for value in parent_values):
         if any(value is None for value in parent_values):
             raise ValueError(
@@ -325,7 +356,98 @@ def finalize_args(args):
             "--parent-pmix-file vẫn cần parent dataset/revision/gold-percent "
             "để ghi provenance rõ ràng."
         )
+    if required_parent_gold_percent is not None:
+        expected_parent_dataset = build_output_dataset(
+            args.domain, required_parent_gold_percent
+        )
+        if args.parent_pmix_dataset != expected_parent_dataset:
+            raise ValueError(
+                f"P{args.gold_percent} phải kế thừa đúng parent dataset "
+                f"P{required_parent_gold_percent}: {expected_parent_dataset}."
+            )
+        if args.parent_gold_percent != required_parent_gold_percent:
+            raise ValueError(
+                f"P{args.gold_percent} phải kế thừa P{required_parent_gold_percent}."
+            )
+    elif any(value is not None for value in parent_values):
+        raise ValueError(f"P{args.gold_percent} không dùng parent PMIX.")
     return args
+
+
+def validate_domain_contract(args):
+    """Lock canonical inputs/output and any known exact parent revision."""
+    config = DOMAIN_CONFIGS[args.domain]
+    actual = (
+        args.source_dataset,
+        args.source_revision,
+        args.scenario_dataset,
+        args.scenario_revision,
+        args.benchmark_dataset,
+        args.benchmark_revision,
+        args.output_dataset,
+    )
+    expected = (
+        config.source_dataset,
+        config.source_revision,
+        config.scenario_dataset,
+        config.scenario_revision,
+        config.benchmark_dataset,
+        config.benchmark_revision,
+        build_output_dataset(args.domain, args.gold_percent),
+    )
+    if actual != expected:
+        raise ValueError(
+            "Wrapper khóa exact source/scenario/benchmark/output contract cho "
+            f"{args.domain.upper()} P{args.gold_percent}: expected={expected}, "
+            f"actual={actual}."
+        )
+
+    pinned_parent = PARENT_PMIX_CONFIGS.get((args.domain, args.gold_percent))
+    if pinned_parent is not None:
+        actual_parent = (
+            args.parent_pmix_dataset,
+            args.parent_pmix_revision,
+            args.parent_gold_percent,
+        )
+        expected_parent = (
+            pinned_parent.dataset,
+            pinned_parent.revision,
+            pinned_parent.gold_percent,
+        )
+        if actual_parent != expected_parent:
+            raise ValueError(
+                "Wrapper khóa exact parent PMIX đã audit: "
+                f"expected={expected_parent}, actual={actual_parent}."
+            )
+
+
+def validate_hub_revision_pins(args):
+    local_core = (
+        args.source_file,
+        args.scenario_file,
+        args.benchmark_train_file,
+        args.benchmark_test_file,
+    )
+    if any(local_core) and not all(local_core):
+        raise ValueError(
+            "Local smoke test cần đủ source, scenario, benchmark train/test files."
+        )
+    if not any(local_core):
+        revisions = {
+            "source": args.source_revision,
+            "scenario": args.scenario_revision,
+            "benchmark": args.benchmark_revision,
+        }
+        invalid = {
+            name: revision
+            for name, revision in revisions.items()
+            if not re.fullmatch(r"[0-9a-f]{40}", str(revision or ""))
+        }
+        if invalid:
+            raise ValueError(f"Hub inputs phải pin exact 40-char revisions: {invalid}")
+    if args.parent_pmix_dataset and not args.parent_pmix_file:
+        if not re.fullmatch(r"[0-9a-f]{40}", str(args.parent_pmix_revision or "")):
+            raise ValueError("Parent PMIX phải pin exact 40-char revision.")
 
 
 def normalize_text(text):
@@ -714,6 +836,7 @@ def corpus_cache_paths(args):
     revision = (args.source_revision or "local")[:12]
     stem = (
         f"{args.domain}_{revision}_{model_slug}_"
+        f"{args.embedding_revision[:12]}_"
         f"maxseq{args.max_seq_length}_{scope}"
     )
     cache_dir = Path(args.corpus_cache_dir)
@@ -726,6 +849,7 @@ def load_or_encode_corpus_embeddings(model, corpus_contexts, args):
         "source": args.source_file or args.source_dataset,
         "source_revision": None if args.source_file else args.source_revision,
         "embedding_model": args.embedding_model,
+        "embedding_revision": args.embedding_revision,
         "max_seq_length": args.max_seq_length,
         "corpus_amount": args.corpus_amount,
         "num_contexts": len(corpus_contexts),
@@ -951,6 +1075,7 @@ def materialize_pmix(scenario, d3_results, no_gold_positions, args):
             "distractor_2_retrieval_rank": row.get("distractor_2_retrieval_rank"),
             "distractor_3_retrieval_rank": d3["retrieval_rank"] if d3 else None,
             "retrieval_model": args.embedding_model,
+            "retrieval_revision": args.embedding_revision,
             "retrieval_top_k": args.top_k,
             "mix_seed": args.mix_seed,
             "scenario": getattr(
@@ -1005,6 +1130,12 @@ def validate_output(dataset, args):
             raise AssertionError("Sai gold_percent metadata.")
         if int(row["document_count"]) != 3:
             raise AssertionError("Output phải có document_count=3.")
+        if row["retrieval_model"] != args.embedding_model:
+            raise AssertionError("Sai retrieval model metadata.")
+        if row["retrieval_revision"] != args.embedding_revision:
+            raise AssertionError("Sai retrieval revision metadata.")
+        if int(row["retrieval_top_k"]) != args.top_k:
+            raise AssertionError("Sai retrieval top-k metadata.")
         if not bool(row["target_unchanged_from_source"]):
             raise AssertionError("Target phải giữ nguyên từ source.")
         if bool(row["target_may_reference_removed_gold"]) != (not row["has_gold"]):
@@ -1134,6 +1265,8 @@ def main(
     argv=None,
 ):
     args = finalize_args(parse_args(argv, default_gold_percent))
+    validate_domain_contract(args)
+    validate_hub_revision_pins(args)
     if (
         expected_gold_percent is not None
         and args.gold_percent != expected_gold_percent
@@ -1172,6 +1305,15 @@ def main(
     if args.push_to_hub and not token:
         raise ValueError(
             "--push-to-hub cần HF_TOKEN hoặc HUGGING_FACE_HUB_TOKEN."
+        )
+    if args.push_to_hub and (
+        args.embedding_model != EMBEDDING_MODEL
+        or args.embedding_revision != EMBEDDING_REVISION
+    ):
+        raise ValueError(
+            "Full Hub output khóa BAAI/bge-m3 exact revision "
+            f"{EMBEDDING_REVISION}; nhận {args.embedding_model}@"
+            f"{args.embedding_revision}."
         )
 
     print(f"Domain: {args.domain.upper()}")
@@ -1243,8 +1385,16 @@ def main(
     corpus_contexts = build_unique_corpus(source, args.corpus_amount)
     print(f"Unique corpus contexts: {len(corpus_contexts):,}")
 
-    print(f"Loading embedding model: {args.embedding_model}")
-    model = SentenceTransformer(args.embedding_model, device=args.device)
+    print(
+        f"Loading embedding model: {args.embedding_model}@"
+        f"{args.embedding_revision}"
+    )
+    local_model = Path(args.embedding_model).exists()
+    model = SentenceTransformer(
+        args.embedding_model,
+        device=args.device,
+        revision=None if local_model else args.embedding_revision,
+    )
     model.max_seq_length = args.max_seq_length
     corpus_embeddings = load_or_encode_corpus_embeddings(
         model,
@@ -1309,7 +1459,8 @@ def main(
             f"rows={len(uploaded):,}; revision={revision}."
         )
         print(
-            "Training gate: pin exact revision trên vào P40 training wrapper "
+            f"Training gate: pin exact revision trên vào P{args.gold_percent} "
+            "training wrapper "
             "hoặc truyền --dataset-revision <SHA>."
         )
     else:

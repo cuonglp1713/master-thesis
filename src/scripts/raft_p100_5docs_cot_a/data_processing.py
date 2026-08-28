@@ -1,4 +1,4 @@
-"""Build LAW S5: Q + G + D1 + D2 + D3 + D4 -> CoT + Answer.
+"""Build S5 for LAW/MEDICAL/WIKI: Q + G + D1 + D2 + D3 + D4 -> CoT + Answer.
 
 Memory-safe local smoke test:
 
@@ -35,7 +35,7 @@ OUTPUT_DATASET = CONFIG.output_dataset
 
 
 def main(argv=None):
-    return _common_main(argv=argv, expected_config=CONFIG)
+    return _common_main(argv=argv)
 
 
 if __name__ == "__main__":

@@ -133,7 +133,7 @@ class RaftP100FiveDocsDataProcessingTest(unittest.TestCase):
             OUTPUT_DATASET,
             "strongpear/law_raft_p100_5docs_cot_a_bge_m3",
         )
-        with self.assertRaisesRegex(ValueError, "khóa exact LAW"):
+        with self.assertRaisesRegex(ValueError, "khóa exact domain"):
             law_main(
                 [
                     "--p100-revision",
@@ -141,7 +141,18 @@ class RaftP100FiveDocsDataProcessingTest(unittest.TestCase):
                     "--validate-quality-only",
                 ]
             )
-        with self.assertRaisesRegex(ValueError, "khóa exact LAW"):
+
+    def test_common_has_exact_contracts_for_all_three_domains(self):
+        self.assertEqual(set(DOMAIN_CONFIGS), {"law", "medical", "wiki"})
+        for domain, config in DOMAIN_CONFIGS.items():
+            self.assertRegex(config.source_revision, r"^[0-9a-f]{40}$")
+            self.assertRegex(config.p100_revision, r"^[0-9a-f]{40}$")
+            self.assertRegex(config.benchmark_revision, r"^[0-9a-f]{40}$")
+            self.assertEqual(
+                config.output_dataset,
+                f"strongpear/{domain}_raft_p100_5docs_cot_a_bge_m3",
+            )
+        with self.assertRaisesRegex(ValueError, "khóa exact domain"):
             law_main(
                 [
                     "--output-dataset",

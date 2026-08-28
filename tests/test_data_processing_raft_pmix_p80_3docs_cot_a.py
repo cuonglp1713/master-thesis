@@ -37,6 +37,7 @@ class RaftPmixDataProcessingTest(unittest.TestCase):
         self.args = SimpleNamespace(
             gold_percent=80,
             embedding_model="BAAI/bge-m3",
+            embedding_revision="5617a9f61b028005a4858fdac845db406aefb181",
             top_k=10,
             mix_seed=17,
             source_dataset="org/source",
