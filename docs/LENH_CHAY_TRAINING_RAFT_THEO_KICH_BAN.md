@@ -24,7 +24,7 @@ thành công trên chính exact dataset revision trước khi bỏ cờ này đ�
 - Rolling checkpoint chỉ lưu local. Kết thúc đủ epoch sẽ lưu và upload riêng
   `best-eval-loss` và `last-full-epoch`.
 - `READY` nghĩa là dataset tồn tại, đã qua full remote audit và wrapper đã pin
-  exact SHA. Cả 15 tổ hợp scenario/domain hiện đều ở trạng thái `READY`.
+  exact SHA. Cả 18 tổ hợp scenario/domain hiện đều ở trạng thái `READY`.
 
 Baseline cũ `L0-QG` (`Q + G -> CoT + Answer`) đã có ba adapter từ notebook và
 được giữ nguyên để benchmark; ma trận dưới đây là các scenario có Python
@@ -39,6 +39,7 @@ trainer trong pipeline hiện tại, không yêu cầu fine-tune lại baseline 
 | `PMIX-P60-3DOCS` | READY | READY | READY |
 | `PMIX-P40-3DOCS` | READY | READY | READY |
 | `S5-P100-5DOCS` | READY | READY | READY |
+| `S6-PMIX-P80-5DOCS` | READY | READY | READY |
 
 Exact dataset revision matrix:
 
@@ -49,6 +50,7 @@ Exact dataset revision matrix:
 | `PMIX-P60-3DOCS` | `e7f09e8d45b3ccbd31fb82017bff63b730ecc24a` | `11af22dbb22dd5144dc28cc5b8e167f67a06fcdf` | `a33fa071ae2ce678bfb11f0df5795dc90be9c3bf` |
 | `PMIX-P40-3DOCS` | `fca96ea6fd9948d0a0be0636844554790da1beb4` | `95769229938395683e5bd3c70f0ea28e71f3b846` | `81256eb4f5f29457b17ee269050b47f247663c7d` |
 | `S5-P100-5DOCS` | `62978c379c309c35869598979388eb57c08ca94b` | `25fdaa7cf7f08fbf9178446a8191b617f77142b2` | `561f1f0fe19ba602e27e83662a69352c0f3e7764` |
+| `S6-PMIX-P80-5DOCS` | `98df7c1f50685f7e96ad342d373392f21bb49010` | `da771d5ac6e809757f99e07d2fdc8a3a344e937c` | `f0b60e82dd865ef470d8a8072089cdf09b6d4372` |
 
 ## 1. P100-3DOCS — `Q + G + D1 + D2 -> CoT + Answer`
 
@@ -280,6 +282,70 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   src/scripts/raft_p100_5docs_cot_a/training_wiki.py \
   --dataset-revision 561f1f0fe19ba602e27e83662a69352c0f3e7764 \
   --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/wiki/data_stats
+```
+
+## 6. S6-PMIX-P80-5DOCS
+
+`80%: G+D1+D2+D3+D4`; `20%: D1+D2+D3+D4+D5`; target luôn là original
+CoT+Answer. Ở no-gold rows, D5 thay G tại đúng vị trí trong parent order.
+Trainer kiểm tra `context`, `parent_document_order`, `replacement_position`,
+target flags và semantic dedup theo đúng tập năm documents model nhìn thấy.
+
+Full exact-revision `--validate-only` ngày 29/08/2026 đã pass cả ba domain:
+
+| Domain | Raw → semantic unique | Auto `MAX_LENGTH` | Balanced pool | Train / eval |
+|---|---:|---:|---:|---:|
+| LAW | 94.219 → 92.798 | 3.812 | 90.005 | 89.000 / 1.005 |
+| MEDICAL | 121.205 → 120.673 | 4.123 | 120.630 | 119.000 / 1.630 |
+| WIKI | 145.757 → 145.757 | 4.162 | 145.750 | 144.000 / 1.750 |
+
+Các số `MAX_LENGTH` trên là kết quả audit của exact revisions, không phải giá
+trị hard-code. Lệnh full run vẫn để common trainer tính lại từ prompt
+distribution và exact 80/20 budget floor.
+
+### LAW — revision `98df7c1f50685f7e96ad342d373392f21bb49010`
+
+```bash
+uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_cot_a/training_law.py \
+  --dataset-revision 98df7c1f50685f7e96ad342d373392f21bb49010 \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_cot_a/law/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_cot_a/training_law.py \
+  --dataset-revision 98df7c1f50685f7e96ad342d373392f21bb49010 \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_cot_a/law/data_stats
+```
+
+### MEDICAL — revision `da771d5ac6e809757f99e07d2fdc8a3a344e937c`
+
+```bash
+uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_cot_a/training_medical.py \
+  --dataset-revision da771d5ac6e809757f99e07d2fdc8a3a344e937c \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_cot_a/medical/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_cot_a/training_medical.py \
+  --dataset-revision da771d5ac6e809757f99e07d2fdc8a3a344e937c \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_cot_a/medical/data_stats
+```
+
+### WIKI — revision `f0b60e82dd865ef470d8a8072089cdf09b6d4372`
+
+```bash
+uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_cot_a/training_wiki.py \
+  --dataset-revision f0b60e82dd865ef470d8a8072089cdf09b6d4372 \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_cot_a/wiki/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_cot_a/training_wiki.py \
+  --dataset-revision f0b60e82dd865ef470d8a8072089cdf09b6d4372 \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_cot_a/wiki/data_stats
 ```
 
 ## Checklist trước full GPU run

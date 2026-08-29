@@ -24,6 +24,15 @@ from src.scripts.raft_pmix_p80_3docs_cot_a.training_medical import (
     CONFIG as P80_MEDICAL,
 )
 from src.scripts.raft_pmix_p80_3docs_cot_a.training_wiki import CONFIG as P80_WIKI
+from src.scripts.raft_pmix_p80_5docs_cot_a.training_law import (
+    CONFIG as P80_S5_LAW,
+)
+from src.scripts.raft_pmix_p80_5docs_cot_a.training_medical import (
+    CONFIG as P80_S5_MEDICAL,
+)
+from src.scripts.raft_pmix_p80_5docs_cot_a.training_wiki import (
+    CONFIG as P80_S5_WIKI,
+)
 from src.scripts.training_raft_common import (
     MODEL_BASE,
     MODEL_REVISION,
@@ -41,6 +50,7 @@ CONFIG_MATRIX = {
     "pmix_p60_3docs": (P60_LAW, P60_MEDICAL, P60_WIKI),
     "pmix_p40_3docs": (P40_LAW, P40_MEDICAL, P40_WIKI),
     "p100_5docs": (S5_LAW, S5_MEDICAL, S5_WIKI),
+    "pmix_p80_5docs": (P80_S5_LAW, P80_S5_MEDICAL, P80_S5_WIKI),
 }
 READY_CONFIGS = (
     QG_LAW,
@@ -58,6 +68,9 @@ READY_CONFIGS = (
     S5_LAW,
     S5_MEDICAL,
     S5_WIKI,
+    P80_S5_LAW,
+    P80_S5_MEDICAL,
+    P80_S5_WIKI,
 )
 
 
@@ -69,7 +82,7 @@ def runtime_args(config):
 
 class CrossDomainTrainingMatrixTest(unittest.TestCase):
     def test_matrix_contains_all_three_domains_for_every_scenario(self):
-        self.assertEqual(len(CONFIG_MATRIX), 5)
+        self.assertEqual(len(CONFIG_MATRIX), 6)
         for scenario, configs in CONFIG_MATRIX.items():
             self.assertEqual(
                 [config.domain for config in configs],
@@ -81,7 +94,7 @@ class CrossDomainTrainingMatrixTest(unittest.TestCase):
         for config in READY_CONFIGS:
             self.assertRegex(config.dataset_revision or "", r"^[0-9a-f]{40}$")
             validate_hub_revision_pins(runtime_args(config))
-        self.assertEqual(len(READY_CONFIGS), 15)
+        self.assertEqual(len(READY_CONFIGS), 18)
 
     def test_domain_contract_is_consistent_across_scenarios(self):
         expected_train_sizes = {"LAW": 89_000, "MEDICAL": 119_000, "WIKI": 144_000}
@@ -145,7 +158,11 @@ class CrossDomainTrainingMatrixTest(unittest.TestCase):
                 )
                 for config in configs
             }
-            expected = {(1, 1, 4)} if scenario == "p100_5docs" else {(2, 2, 2)}
+            expected = (
+                {(1, 1, 4)}
+                if scenario in {"p100_5docs", "pmix_p80_5docs"}
+                else {(2, 2, 2)}
+            )
             self.assertEqual(recipes, expected, msg=scenario)
 
     def test_scenario_modes_and_gold_percent_are_not_cross_wired(self):
@@ -155,6 +172,7 @@ class CrossDomainTrainingMatrixTest(unittest.TestCase):
             "pmix_p60_3docs": ("raft_pmix_3docs", 60),
             "pmix_p40_3docs": ("raft_pmix_3docs", 40),
             "p100_5docs": ("raft_p100_5docs", None),
+            "pmix_p80_5docs": ("raft_pmix_5docs", 80),
         }
         for scenario, configs in CONFIG_MATRIX.items():
             for config in configs:

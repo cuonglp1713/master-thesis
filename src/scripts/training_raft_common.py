@@ -3,10 +3,10 @@
 Mỗi domain chỉ cần khai báo prompt và các giá trị khác biệt trong file training
 riêng. Module này giữ chung data cleaning, deterministic document shuffling,
 IQR, tokenization, QLoRA và Trainer. ``document_mode`` tách riêng đường dữ liệu
-P100 (G+D1+D2), family PMIX ba-docs với tỷ lệ P do config khai báo và P100
-năm-docs (G+D1+D2+D3+D4); recipe train giữ nguyên. Legacy mode name của P80
-vẫn được hỗ trợ để không đổi config hoặc artifact manifest của các run đã hoàn
-thành.
+P100 (G+D1+D2), family PMIX ba-docs với tỷ lệ P do config khai báo, P100
+năm-docs (G+D1+D2+D3+D4), và PMIX năm-docs (G+D1..D4 hoặc D1..D5);
+recipe train giữ nguyên. Legacy mode name của P80 ba-docs vẫn được hỗ trợ để
+không đổi config hoặc artifact manifest của các run đã hoàn thành.
 """
 
 import argparse
@@ -62,7 +62,9 @@ PMIX_REQUIRED_SOURCE_COLUMNS = ["source_row_id"] + PMIX_DOCUMENT_COLUMNS + [
     "CoT",
     "answer",
 ]
-PMIX_DOCUMENT_MODES = {"raft_pmix_3docs", "raft_pmix_p80_3docs"}
+PMIX_3DOCS_DOCUMENT_MODES = {"raft_pmix_3docs", "raft_pmix_p80_3docs"}
+PMIX_5DOCS_DOCUMENT_MODE = "raft_pmix_5docs"
+PMIX_DOCUMENT_MODES = {*PMIX_3DOCS_DOCUMENT_MODES, PMIX_5DOCS_DOCUMENT_MODE}
 P100_5DOCS_DOCUMENT_MODE = "raft_p100_5docs"
 P100_5DOCS_DOCUMENT_COLUMNS = PMIX_DOCUMENT_COLUMNS + ["distractor_4"]
 P100_5DOCS_ORDER_LABELS = ("G", "D1", "D2", "D3", "D4")
@@ -75,6 +77,25 @@ P100_5DOCS_REQUIRED_SOURCE_COLUMNS = [
     "document_count",
     "document_order",
     "gold_position",
+    "target_unchanged_from_source",
+    "target_may_reference_removed_gold",
+    "scenario",
+    "question",
+    "CoT",
+    "answer",
+]
+PMIX_5DOCS_DOCUMENT_COLUMNS = P100_5DOCS_DOCUMENT_COLUMNS + ["distractor_5"]
+PMIX_5DOCS_REQUIRED_SOURCE_COLUMNS = [
+    "source_row_id",
+    *PMIX_5DOCS_DOCUMENT_COLUMNS,
+    "context",
+    "has_gold",
+    "gold_percent",
+    "document_count",
+    "document_order",
+    "parent_document_order",
+    "gold_position",
+    "replacement_position",
     "target_unchanged_from_source",
     "target_may_reference_removed_gold",
     "scenario",
@@ -693,9 +714,11 @@ def align_scenario_to_canonical_train(
 
 
 def source_columns_for_config(config):
+    if config.document_mode == PMIX_5DOCS_DOCUMENT_MODE:
+        return PMIX_5DOCS_REQUIRED_SOURCE_COLUMNS
     if config.document_mode == P100_5DOCS_DOCUMENT_MODE:
         return P100_5DOCS_REQUIRED_SOURCE_COLUMNS
-    if config.document_mode in PMIX_DOCUMENT_MODES:
+    if config.document_mode in PMIX_3DOCS_DOCUMENT_MODES:
         return PMIX_REQUIRED_SOURCE_COLUMNS
     return REQUIRED_SOURCE_COLUMNS
 
@@ -1310,10 +1333,322 @@ def _clean_raft_p100_5docs_dataframe(dataset, args, config):
     return dataframe, cleaning_statistics
 
 
+def _clean_raft_pmix_5docs_dataframe(dataset, args, config):
+    """Validate và clean PMIX năm documents mà không đổi hai mode cũ.
+
+    Gold rows nhìn thấy G+D1+D2+D3+D4. No-gold rows nhìn thấy D1..D5, trong
+    đó D5 thay G tại đúng vị trí của parent P100-5DOCS. Identity dedup dựa trên
+    đúng tập năm documents model nhìn thấy cùng Q/CoT/Answer, không dựa vào
+    role ẩn hoặc thứ tự render.
+    """
+    if args.min_question_chars <= 0:
+        raise ValueError("--min-question-chars phải lớn hơn 0.")
+    if config.mix_gold_percent is None or not 0 < config.mix_gold_percent < 100:
+        raise ValueError("PMIX-5DOCS cần mix_gold_percent trong khoảng (0, 100).")
+
+    dataframe = dataset.select_columns(
+        PMIX_5DOCS_REQUIRED_SOURCE_COLUMNS
+    ).to_pandas()
+    initial_records = len(dataframe)
+    if dataframe["source_row_id"].duplicated().any():
+        raise ValueError("PMIX-5DOCS có source_row_id trùng trước data cleaning.")
+
+    common_required = [
+        "golden_context",
+        "distractor_1",
+        "distractor_2",
+        "distractor_3",
+        "distractor_4",
+        "context",
+        "document_order",
+        "parent_document_order",
+        "question",
+        "CoT",
+        "answer",
+    ]
+    empty_mask = dataframe[common_required].isna().any(axis=1)
+    for column in common_required:
+        empty_mask |= dataframe[column].astype(str).str.strip().eq("")
+
+    valid_has_gold_mask = dataframe["has_gold"].notna() & dataframe[
+        "has_gold"
+    ].isin([True, False])
+    no_gold_mask = valid_has_gold_mask & ~dataframe["has_gold"].astype(bool)
+    gold_mask = valid_has_gold_mask & dataframe["has_gold"].astype(bool)
+    missing_d5_mask = no_gold_mask & (
+        dataframe["distractor_5"].isna()
+        | dataframe["distractor_5"].astype(str).str.strip().eq("")
+    )
+    unexpected_gold_d5_mask = gold_mask & dataframe["distractor_5"].notna()
+    invalid_has_gold_mask = ~valid_has_gold_mask
+
+    cot_normalized = dataframe["CoT"].map(normalize_quality_value)
+    answer_normalized = dataframe["answer"].map(normalize_quality_value)
+    placeholder_mask = cot_normalized.isin(
+        INVALID_TARGET_VALUES
+    ) | answer_normalized.isin(INVALID_TARGET_VALUES)
+    short_question_mask = (
+        dataframe["question"].astype(str).str.strip().str.len()
+        < args.min_question_chars
+    )
+    invalid_quality_mask = (
+        empty_mask
+        | missing_d5_mask
+        | unexpected_gold_d5_mask
+        | invalid_has_gold_mask
+        | placeholder_mask
+        | short_question_mask
+    )
+    cleaning_statistics = {
+        "records_initial": initial_records,
+        "records_with_empty_common_field": int(empty_mask.sum()),
+        "no_gold_records_with_missing_d5": int(missing_d5_mask.sum()),
+        "gold_records_with_unexpected_d5": int(unexpected_gold_d5_mask.sum()),
+        "records_with_invalid_has_gold": int(invalid_has_gold_mask.sum()),
+        "records_with_placeholder_target": int(placeholder_mask.sum()),
+        "records_with_short_question": int(short_question_mask.sum()),
+        "records_removed_by_quality_rules": int(invalid_quality_mask.sum()),
+        "min_question_chars": args.min_question_chars,
+    }
+    dataframe = dataframe.loc[~invalid_quality_mask].copy()
+    dataframe["has_gold"] = dataframe["has_gold"].astype(bool)
+
+    expected_scenario = config.scenario_name
+    invalid_contract = {
+        "scenario": ~dataframe["scenario"].eq(expected_scenario),
+        "gold_percent": ~dataframe["gold_percent"].eq(config.mix_gold_percent),
+        "document_count": ~dataframe["document_count"].eq(5),
+        "target_unchanged_from_source": ~dataframe[
+            "target_unchanged_from_source"
+        ].eq(True),
+        "target_may_reference_removed_gold": ~dataframe[
+            "target_may_reference_removed_gold"
+        ].eq(~dataframe["has_gold"]),
+    }
+    contract_failures = {
+        name: int(mask.sum())
+        for name, mask in invalid_contract.items()
+        if int(mask.sum())
+    }
+    if contract_failures:
+        raise ValueError(
+            f"PMIX-5DOCS metadata contract không hợp lệ: {contract_failures}."
+        )
+
+    expected_no_gold = round(
+        len(dataframe) * (100 - config.mix_gold_percent) / 100
+    )
+    actual_no_gold = int((~dataframe["has_gold"]).sum())
+    if actual_no_gold != expected_no_gold:
+        raise ValueError(
+            "PMIX-5DOCS raw mix sai trước dedup: "
+            f"expected no-gold={expected_no_gold:,}, actual={actual_no_gold:,}."
+        )
+
+    validated_orders = []
+    visible_document_sets = []
+    for row in dataframe.itertuples(index=False):
+        parent_order = _parse_p100_5docs_order(row.parent_document_order)
+        if row.has_gold:
+            order = _parse_p100_5docs_order(row.document_order)
+            if order != parent_order:
+                raise ValueError(
+                    "PMIX-5DOCS gold row không giữ parent order tại "
+                    f"source_row_id={row.source_row_id}."
+                )
+            if int(row.gold_position) != order.index("G") + 1:
+                raise ValueError(
+                    "PMIX-5DOCS gold_position sai tại "
+                    f"source_row_id={row.source_row_id}."
+                )
+            if row.replacement_position is not None and not math.isnan(
+                float(row.replacement_position)
+            ):
+                raise ValueError(
+                    "PMIX-5DOCS gold row có replacement_position tại "
+                    f"source_row_id={row.source_row_id}."
+                )
+            documents_by_label = {
+                "G": row.golden_context,
+                **{
+                    f"D{number}": getattr(row, f"distractor_{number}")
+                    for number in range(1, 5)
+                },
+            }
+        else:
+            order = tuple(
+                part.strip() for part in str(row.document_order).split(",")
+            )
+            if len(order) != 5 or set(order) != {"D1", "D2", "D3", "D4", "D5"}:
+                raise ValueError(
+                    "PMIX-5DOCS no-gold document_order phải là hoán vị của "
+                    f"D1..D5; nhận {row.document_order!r}."
+                )
+            expected_order = tuple(
+                "D5" if label == "G" else label for label in parent_order
+            )
+            if order != expected_order:
+                raise ValueError(
+                    "PMIX-5DOCS D5 không thay G tại đúng parent order ở "
+                    f"source_row_id={row.source_row_id}."
+                )
+            if int(row.gold_position) != 0:
+                raise ValueError(
+                    "PMIX-5DOCS no-gold gold_position phải bằng 0 tại "
+                    f"source_row_id={row.source_row_id}."
+                )
+            if (
+                math.isnan(float(row.replacement_position))
+                or int(row.replacement_position) != parent_order.index("G") + 1
+            ):
+                raise ValueError(
+                    "PMIX-5DOCS replacement_position sai tại "
+                    f"source_row_id={row.source_row_id}."
+                )
+            documents_by_label = {
+                f"D{number}": getattr(row, f"distractor_{number}")
+                for number in range(1, 6)
+            }
+
+        visible_documents = [documents_by_label[label] for label in order]
+        normalized_visible = [
+            normalize_identity_text(value) for value in visible_documents
+        ]
+        if len(set(normalized_visible)) != 5:
+            raise ValueError(
+                f"PMIX-5DOCS source_row_id={row.source_row_id} có document trùng."
+            )
+        if row.context != combine_documents(visible_documents):
+            raise ValueError(
+                "PMIX-5DOCS context/document_order lệch tại "
+                f"source_row_id={row.source_row_id}."
+            )
+        if not row.has_gold and normalize_identity_text(row.golden_context) in set(
+            normalized_visible
+        ):
+            raise ValueError(
+                f"PMIX-5DOCS no-gold context vẫn chứa G tại {row.source_row_id}."
+            )
+        validated_orders.append(order)
+        visible_document_sets.append(tuple(sorted(normalized_visible)))
+
+    dataframe["validated_document_order"] = validated_orders
+    dataframe["visible_document_set"] = visible_document_sets
+    dataframe = dataframe.sort_values("source_row_id", kind="stable")
+    records_before_deduplication = len(dataframe)
+    mix_before_deduplication = dataframe["has_gold"].value_counts().to_dict()
+    duplicate_gold = 0
+    duplicate_no_gold = 0
+    if args.deduplicate:
+        normalized_identity = dataframe[["question", "CoT", "answer"]].copy()
+        for column in normalized_identity.columns:
+            normalized_identity[column] = normalized_identity[column].map(
+                normalize_identity_text
+            )
+        normalized_identity["visible_document_set"] = dataframe[
+            "visible_document_set"
+        ]
+        duplicate_mask = normalized_identity.duplicated(keep="first")
+        duplicate_gold = int((duplicate_mask & dataframe["has_gold"]).sum())
+        duplicate_no_gold = int((duplicate_mask & ~dataframe["has_gold"]).sum())
+        dataframe = dataframe.loc[~duplicate_mask].copy()
+        del normalized_identity, duplicate_mask
+
+    duplicates_removed = records_before_deduplication - len(dataframe)
+    cleaning_statistics["deduplicate_enabled"] = args.deduplicate
+    cleaning_statistics["deduplication_identity"] = (
+        "visible_document_set(5)+question+CoT+answer "
+        "(NFC/casefold; order and source roles ignored)"
+    )
+    cleaning_statistics["component_duplicates_removed"] = duplicates_removed
+    cleaning_statistics["exact_duplicates_removed"] = duplicates_removed
+    cleaning_statistics["duplicate_gold_removed"] = duplicate_gold
+    cleaning_statistics["duplicate_no_gold_removed"] = duplicate_no_gold
+    cleaning_statistics["mix_before_deduplication"] = {
+        "gold": int(mix_before_deduplication.get(True, 0)),
+        "no_gold": int(mix_before_deduplication.get(False, 0)),
+    }
+
+    full_remote_run = (
+        hasattr(args, "dataset_file")
+        and args.dataset_file is None
+        and getattr(args, "limit", None) is None
+    )
+    expected_after_dedup = config.expected_records_after_deduplication
+    if (
+        full_remote_run
+        and args.deduplicate
+        and expected_after_dedup is not None
+        and len(dataframe) != expected_after_dedup
+    ):
+        raise AssertionError(
+            "PMIX-5DOCS component-level dedup count drifted: "
+            f"expected={expected_after_dedup:,}, actual={len(dataframe):,}."
+        )
+
+    combined_contexts = []
+    golden_positions = []
+    for row in dataframe.itertuples(index=False):
+        if row.has_gold:
+            documents_by_label = {
+                "G": row.golden_context,
+                **{
+                    f"D{number}": getattr(row, f"distractor_{number}")
+                    for number in range(1, 5)
+                },
+            }
+            canonical_order = P100_5DOCS_ORDER_LABELS
+        else:
+            documents_by_label = {
+                f"D{number}": getattr(row, f"distractor_{number}")
+                for number in range(1, 6)
+            }
+            canonical_order = ("D1", "D2", "D3", "D4", "D5")
+        order = (
+            row.validated_document_order
+            if args.shuffle_documents
+            else canonical_order
+        )
+        combined_contexts.append(
+            combine_documents([documents_by_label[label] for label in order])
+        )
+        golden_positions.append(order.index("G") + 1 if row.has_gold else 0)
+
+    dataframe["context"] = combined_contexts
+    dataframe["golden_position"] = golden_positions
+    position_counts = Counter(golden_positions)
+    mix_after_deduplication = dataframe["has_gold"].value_counts().to_dict()
+    cleaning_statistics["shuffle_documents_enabled"] = args.shuffle_documents
+    cleaning_statistics["golden_position_counts"] = {
+        str(position): position_counts.get(position, 0) for position in range(0, 6)
+    }
+    cleaning_statistics["mix_after_deduplication"] = {
+        "gold": int(mix_after_deduplication.get(True, 0)),
+        "no_gold": int(mix_after_deduplication.get(False, 0)),
+    }
+    cleaning_statistics["records_after_cleaning"] = len(dataframe)
+    dataframe = dataframe[REQUIRED_COLUMNS + ["has_gold"]].reset_index(drop=True)
+
+    print(
+        "Data cleaning PMIX-5DOCS: "
+        f"{initial_records:,} -> {len(dataframe):,} records; "
+        f"quality removed={cleaning_statistics['records_removed_by_quality_rules']:,}, "
+        f"component duplicates removed={duplicates_removed:,}."
+    )
+    print(f"Golden/no-gold sau dedup: {cleaning_statistics['mix_after_deduplication']}")
+    print(
+        "Golden document positions (0=no-gold): "
+        f"{cleaning_statistics['golden_position_counts']}"
+    )
+    return dataframe, cleaning_statistics
+
+
 def clean_and_shuffle_dataframe(dataset, args, config):
+    if config.document_mode == PMIX_5DOCS_DOCUMENT_MODE:
+        return _clean_raft_pmix_5docs_dataframe(dataset, args, config)
     if config.document_mode == P100_5DOCS_DOCUMENT_MODE:
         return _clean_raft_p100_5docs_dataframe(dataset, args, config)
-    if config.document_mode in PMIX_DOCUMENT_MODES:
+    if config.document_mode in PMIX_3DOCS_DOCUMENT_MODES:
         return _clean_raft_pmix_dataframe(dataset, args, config)
     return _clean_q_g_d1_d2_dataframe(dataset, args)
 
