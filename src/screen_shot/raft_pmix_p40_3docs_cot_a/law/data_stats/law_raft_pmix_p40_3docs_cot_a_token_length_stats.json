@@ -1,0 +1,76 @@
+{
+  "method": "manual",
+  "formula": "max(ceil(Q3 + 1.5 * (Q3 - Q1)), minimum length threshold retaining train_size + min_eval_size)",
+  "iqr_multiplier": 1.5,
+  "min": 479,
+  "q1": 1597.0,
+  "median": 1775.0,
+  "q3": 1951.0,
+  "max": 3906,
+  "iqr": 354.0,
+  "iqr_upper_fence": 2482.0,
+  "iqr_max_length": 2482,
+  "minimum_records_to_keep": 90000,
+  "minimum_pool_max_length": 2474,
+  "automatic_max_length": 2482,
+  "selected_max_length": 2485,
+  "records_before_filter": 92892,
+  "records_after_iqr": 90175,
+  "records_removed_by_iqr": 2717,
+  "data_cleaning": {
+    "records_initial": 94219,
+    "records_with_empty_common_field": 0,
+    "no_gold_records_with_missing_d3": 0,
+    "records_with_invalid_has_gold": 0,
+    "records_with_placeholder_target": 0,
+    "records_with_short_question": 0,
+    "records_removed_by_quality_rules": 0,
+    "min_question_chars": 10,
+    "deduplicate_enabled": true,
+    "exact_duplicates_removed": 1327,
+    "mix_before_deduplication": {
+      "gold": 37688,
+      "no_gold": 56531
+    },
+    "shuffle_documents_enabled": true,
+    "golden_position_counts": {
+      "0": 55592,
+      "1": 12588,
+      "2": 12389,
+      "3": 12323
+    },
+    "mix_after_deduplication": {
+      "gold": 37300,
+      "no_gold": 55592
+    },
+    "records_after_cleaning": 92892
+  },
+  "mix_after_iqr": {
+    "gold": 36175,
+    "no_gold": 54000,
+    "gold_percent": 40.11644025505961
+  },
+  "pmix_pool_balance": {
+    "gold_percent": 40,
+    "before": {
+      "gold": 36175,
+      "no_gold": 54000,
+      "total": 90175
+    },
+    "after": {
+      "gold": 36000,
+      "no_gold": 54000,
+      "total": 90000
+    },
+    "removed": 175
+  },
+  "records_after_filter": 90000,
+  "records_removed": 2892,
+  "retention_rate": 0.9688670714377987,
+  "dataset_revision": "fca96ea6fd9948d0a0be0636844554790da1beb4",
+  "canonical_benchmark_dataset": "strongpear/law_QA_with_context_95k_samples_benchmark_split_v1",
+  "canonical_benchmark_revision": "b2455a28d66befa200ab4030440df1515d6e81e1",
+  "domain": "LAW",
+  "dataset": "strongpear/law_raft_pmix_p40_3docs_cot_a_bge_m3",
+  "train_size": 89000
+}
