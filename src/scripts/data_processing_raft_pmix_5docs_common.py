@@ -72,6 +72,8 @@ except ImportError:
 
 GOLD_PERCENT = 80
 SCENARIO = "RAFT_PMIX_P80_5DOCS_CoT_A"
+ANSWER_ONLY_SCENARIO = "RAFT_PMIX_P80_5DOCS_A"
+ANSWER_ONLY_TARGET_FORMAT = "answer_only"
 P100_5DOCS_SCENARIO = "RAFT_P100_5DOCS_CoT_A"
 P80_3DOCS_SCENARIO = "RAFT_PMIX_P80_3DOCS_CoT_A"
 DEFAULT_TOP_K = 20
@@ -183,6 +185,62 @@ DOMAIN_CONFIGS = {
         output_dataset="strongpear/wiki_raft_pmix_p80_5docs_cot_a_bge_m3",
         expected_canonical_train_rows=146_507,
         expected_clean_rows=145_757,
+    ),
+}
+
+
+@dataclass(frozen=True)
+class AnswerOnlyDomainConfig:
+    """Exact S6 parent and output contract for the derived S7 view.
+
+    S7 deliberately has its own config instead of widening ``DomainConfig``.
+    The existing S6 builder therefore keeps the same constructor and execution
+    path; the answer-only path is opt-in through ``main_answer_only``.
+    """
+
+    parent_dataset: str
+    parent_revision: str
+    benchmark_dataset: str
+    benchmark_revision: str
+    output_dataset: str
+    expected_parent_rows: int
+    expected_canonical_train_rows: int
+    expected_test_rows: int = 1_000
+
+
+ANSWER_ONLY_DOMAIN_CONFIGS = {
+    "law": AnswerOnlyDomainConfig(
+        parent_dataset="strongpear/law_raft_pmix_p80_5docs_cot_a_bge_m3",
+        parent_revision="98df7c1f50685f7e96ad342d373392f21bb49010",
+        benchmark_dataset=(
+            "strongpear/law_QA_with_context_95k_samples_benchmark_split_v1"
+        ),
+        benchmark_revision="b2455a28d66befa200ab4030440df1515d6e81e1",
+        output_dataset="strongpear/law_raft_pmix_p80_5docs_a_bge_m3",
+        expected_parent_rows=94_219,
+        expected_canonical_train_rows=94_279,
+    ),
+    "medical": AnswerOnlyDomainConfig(
+        parent_dataset="strongpear/medical_raft_pmix_p80_5docs_cot_a_bge_m3",
+        parent_revision="da771d5ac6e809757f99e07d2fdc8a3a344e937c",
+        benchmark_dataset=(
+            "strongpear/medical_QA_with_context_120k_samples_benchmark_split_v1"
+        ),
+        benchmark_revision="83aabb4edeab1122730579f5453597ec5bcf0bd8",
+        output_dataset="strongpear/medical_raft_pmix_p80_5docs_a_bge_m3",
+        expected_parent_rows=121_205,
+        expected_canonical_train_rows=121_356,
+    ),
+    "wiki": AnswerOnlyDomainConfig(
+        parent_dataset="strongpear/wiki_raft_pmix_p80_5docs_cot_a_bge_m3",
+        parent_revision="f0b60e82dd865ef470d8a8072089cdf09b6d4372",
+        benchmark_dataset=(
+            "strongpear/wiki_QA_with_context_150k_samples_benchmark_split_v1"
+        ),
+        benchmark_revision="f360e2fd772baa64cd11415c2317caabdfb41388",
+        output_dataset="strongpear/wiki_raft_pmix_p80_5docs_a_bge_m3",
+        expected_parent_rows=145_757,
+        expected_canonical_train_rows=146_507,
     ),
 }
 
@@ -1357,6 +1415,634 @@ def main(argv=None, expected_config=None):
         print("Training gate: pin exact revision trước khi tạo/chạy trainer S6.")
     else:
         print("Dry run only. Add --push-to-hub to upload the dataset.")
+    return output
+
+
+def parse_answer_only_args(argv=None):
+    """Parse the cheap S6 -> S7 derived-view pipeline.
+
+    This parser intentionally exposes no source-corpus, embedding, FAISS or
+    retrieval options.  S7 must inherit every visible document from one exact
+    S6 revision; accidentally re-retrieving a document would invalidate the
+    CoT/no-CoT contrast.
+    """
+
+    parser = argparse.ArgumentParser(
+        description=(
+            "Tạo S7 RAFT PMIX P80-5DOCS Answer-only từ exact S6 CoT+Answer; "
+            "không chạy embedding/retrieval."
+        )
+    )
+    parser.add_argument(
+        "--domain", choices=sorted(ANSWER_ONLY_DOMAIN_CONFIGS), default="law"
+    )
+    parser.add_argument("--parent-dataset", default=None)
+    parser.add_argument("--parent-revision", default=None)
+    parser.add_argument("--parent-split", default="train")
+    parser.add_argument("--benchmark-dataset", default=None)
+    parser.add_argument("--benchmark-revision", default=None)
+    parser.add_argument("--benchmark-train-split", default="train")
+    parser.add_argument("--benchmark-test-split", default="test")
+    parser.add_argument("--output-dataset", default=None)
+    parser.add_argument("--amount", type=int, default=None)
+    parser.add_argument("--min-question-chars", type=int, default=MIN_QUESTION_CHARS)
+    parser.add_argument("--output-parquet", default=None)
+    parser.add_argument(
+        "--validate-only",
+        "--validate-quality-only",
+        dest="validate_only",
+        action="store_true",
+        help="Materialize và audit trong memory nhưng không ghi/push output.",
+    )
+    parser.add_argument("--push-to-hub", action="store_true")
+    parser.add_argument("--public", action="store_true")
+
+    parser.add_argument("--parent-file", default=None)
+    parser.add_argument("--benchmark-train-file", default=None)
+    parser.add_argument("--benchmark-test-file", default=None)
+    return parser.parse_args(argv)
+
+
+def finalize_answer_only_args(args):
+    config = ANSWER_ONLY_DOMAIN_CONFIGS[args.domain]
+    args.parent_dataset = args.parent_dataset or config.parent_dataset
+    args.parent_revision = args.parent_revision or config.parent_revision
+    args.benchmark_dataset = args.benchmark_dataset or config.benchmark_dataset
+    args.benchmark_revision = args.benchmark_revision or config.benchmark_revision
+    args.output_dataset = args.output_dataset or config.output_dataset
+    args.scenario_name = ANSWER_ONLY_SCENARIO
+    if args.min_question_chars <= 0:
+        raise ValueError("--min-question-chars phải lớn hơn 0.")
+    if args.amount is not None and args.amount < 5:
+        raise ValueError("--amount phải >= 5 để giữ được cả hai P80 strata.")
+    if args.push_to_hub and args.amount is not None:
+        raise ValueError("Không push Hub khi đang dùng --amount.")
+    if args.validate_only and (args.push_to_hub or args.output_parquet):
+        raise ValueError(
+            "--validate-only không được kết hợp với ghi parquet hoặc push Hub."
+        )
+    return args
+
+
+def validate_answer_only_wrapper_contract(args, expected_config=None):
+    config = expected_config or ANSWER_ONLY_DOMAIN_CONFIGS[args.domain]
+    actual = (
+        args.parent_dataset,
+        args.parent_revision,
+        args.benchmark_dataset,
+        args.benchmark_revision,
+        args.output_dataset,
+    )
+    expected = (
+        config.parent_dataset,
+        config.parent_revision,
+        config.benchmark_dataset,
+        config.benchmark_revision,
+        config.output_dataset,
+    )
+    if actual != expected:
+        raise ValueError(
+            "S7 wrapper khóa exact S6-parent/benchmark/output contract: "
+            f"expected={expected}, actual={actual}."
+        )
+
+
+def validate_answer_only_hub_revision_pins(args):
+    local_files = (
+        args.parent_file,
+        args.benchmark_train_file,
+        args.benchmark_test_file,
+    )
+    if any(local_files):
+        if not all(local_files):
+            raise ValueError(
+                "Local S7 smoke cần parent và cả hai benchmark split files."
+            )
+        return
+    invalid = {
+        name: revision
+        for name, revision in {
+            "S6 parent": args.parent_revision,
+            "benchmark": args.benchmark_revision,
+        }.items()
+        if not re.fullmatch(r"[0-9a-f]{40}", str(revision or ""))
+    }
+    if invalid:
+        raise ValueError(f"S7 Hub inputs phải pin exact revisions: {invalid}")
+
+
+def load_answer_only_inputs(args, token):
+    if args.parent_file:
+        return (
+            load_parquet(args.parent_file),
+            load_parquet(args.benchmark_train_file),
+            load_parquet(args.benchmark_test_file),
+        )
+    return (
+        load_dataset(
+            args.parent_dataset,
+            split=args.parent_split,
+            revision=args.parent_revision,
+            token=token,
+        ),
+        load_dataset(
+            args.benchmark_dataset,
+            split=args.benchmark_train_split,
+            revision=args.benchmark_revision,
+            token=token,
+        ),
+        load_dataset(
+            args.benchmark_dataset,
+            split=args.benchmark_test_split,
+            revision=args.benchmark_revision,
+            token=token,
+        ),
+    )
+
+
+def _answer_only_visible_documents(row):
+    has_gold = bool(row["has_gold"])
+    order = tuple(
+        part.strip() for part in str(row["document_order"]).split(",")
+    )
+    if has_gold:
+        expected = {"G", "D1", "D2", "D3", "D4"}
+        documents_by_label = {
+            "G": row["golden_context"],
+            **{f"D{number}": row[f"distractor_{number}"] for number in range(1, 5)},
+        }
+    else:
+        expected = {"D1", "D2", "D3", "D4", "D5"}
+        documents_by_label = {
+            f"D{number}": row[f"distractor_{number}"] for number in range(1, 6)
+        }
+    if len(order) != 5 or set(order) != expected:
+        raise AssertionError(
+            f"P80-5DOCS document_order sai tại {row['source_row_id']}: {order}."
+        )
+    return order, [documents_by_label[label] for label in order]
+
+
+def answer_only_duplicate_statistics(dataset):
+    """Count semantic duplicates before and after removing CoT from identity.
+
+    Raw scenario datasets intentionally preserve the exact parent cohort.  As
+    with S6, component-level duplicates are removed later by the trainer.  S7
+    changes the target identity, so this audit makes any additional collapse
+    caused by removing CoT explicit instead of silently dropping QIDs here.
+    """
+
+    seen_with_cot = set()
+    seen_answer_only = set()
+    duplicates_with_cot = 0
+    duplicates_answer_only = 0
+    has_cot = "CoT" in dataset.column_names
+    for row in dataset:
+        _, visible_documents = _answer_only_visible_documents(row)
+        common_identity = (
+            normalize_text(row["question"]),
+            tuple(sorted(normalize_text(value) for value in visible_documents)),
+            normalize_text(row["answer"]),
+        )
+        answer_only_identity = common_identity
+        if answer_only_identity in seen_answer_only:
+            duplicates_answer_only += 1
+        else:
+            seen_answer_only.add(answer_only_identity)
+        if has_cot:
+            with_cot_identity = common_identity + (normalize_text(row["CoT"]),)
+            if with_cot_identity in seen_with_cot:
+                duplicates_with_cot += 1
+            else:
+                seen_with_cot.add(with_cot_identity)
+    return {
+        "identity": "question+unordered_visible_document_set+answer",
+        "semantic_duplicate_rows_with_cot": (
+            duplicates_with_cot if has_cot else None
+        ),
+        "semantic_duplicate_rows_answer_only": duplicates_answer_only,
+        "additional_rows_collapsed_by_removing_cot": (
+            max(0, duplicates_answer_only - duplicates_with_cot)
+            if has_cot
+            else None
+        ),
+    }
+
+
+def validate_answer_only_parent(parent, args):
+    required = {
+        "source_row_id",
+        "question",
+        "golden_context",
+        "context",
+        "CoT",
+        "answer",
+        "has_gold",
+        "gold_percent",
+        "document_count",
+        "document_order",
+        "parent_document_order",
+        "gold_position",
+        "replacement_position",
+        "scenario",
+        "target_unchanged_from_source",
+        "target_may_reference_removed_gold",
+        "canonical_benchmark_revision",
+        *(
+            f"distractor_{number}"
+            for number in range(1, 6)
+        ),
+        *D5_FIELDS,
+    }
+    missing = required.difference(parent.column_names)
+    if missing:
+        raise ValueError(f"S6 parent thiếu columns cho S7: {sorted(missing)}")
+    if not len(parent):
+        raise ValueError("S6 parent rỗng.")
+
+    seen = set()
+    no_gold_count = 0
+    replacement_positions = {position: 0 for position in range(1, 6)}
+    for row in parent:
+        key = str(row["source_row_id"])
+        if key in seen:
+            raise AssertionError(f"S6 parent trùng source_row_id={key}.")
+        seen.add(key)
+        for field in ("question", "golden_context", "context", "CoT", "answer"):
+            if row.get(field) is None or not str(row[field]).strip():
+                raise AssertionError(f"S6 parent có {field} rỗng tại {key}.")
+        if len(str(row["question"]).strip()) < args.min_question_chars:
+            raise AssertionError(f"S6 parent question quá ngắn tại {key}.")
+        if (
+            normalize_quality_value(row["CoT"]) in INVALID_TARGET_VALUES
+            or normalize_quality_value(row["answer"]) in INVALID_TARGET_VALUES
+        ):
+            raise AssertionError(f"S6 parent có target placeholder tại {key}.")
+        if row["scenario"] != SCENARIO:
+            raise AssertionError(f"S6 parent scenario sai tại {key}.")
+        if int(row["gold_percent"]) != GOLD_PERCENT:
+            raise AssertionError(f"S6 parent gold_percent sai tại {key}.")
+        if int(row["document_count"]) != 5:
+            raise AssertionError(f"S6 parent không có 5 documents tại {key}.")
+        if not bool(row["target_unchanged_from_source"]):
+            raise AssertionError(f"S6 parent target flag sai tại {key}.")
+        if row["canonical_benchmark_revision"] != args.benchmark_revision:
+            raise AssertionError(f"S6 parent benchmark revision sai tại {key}.")
+
+        parent_order = tuple(
+            part.strip()
+            for part in str(row["parent_document_order"]).split(",")
+        )
+        if len(parent_order) != 5 or set(parent_order) != {
+            "G",
+            "D1",
+            "D2",
+            "D3",
+            "D4",
+        }:
+            raise AssertionError(f"S6 parent parent_document_order sai tại {key}.")
+        order, visible_documents = _answer_only_visible_documents(row)
+        normalized_visible = [normalize_text(value) for value in visible_documents]
+        if not all(normalized_visible) or len(set(normalized_visible)) != 5:
+            raise AssertionError(f"S6 parent có visible document rỗng/trùng tại {key}.")
+        if row["context"] != combine_documents(visible_documents):
+            raise AssertionError(f"S6 parent context/order mismatch tại {key}.")
+
+        has_gold = bool(row["has_gold"])
+        if has_gold:
+            if order != parent_order:
+                raise AssertionError(f"S6 gold row không giữ parent order tại {key}.")
+            if int(row["gold_position"]) != order.index("G") + 1:
+                raise AssertionError(f"S6 gold_position sai tại {key}.")
+            if row["replacement_position"] is not None:
+                raise AssertionError(f"S6 gold row có replacement_position tại {key}.")
+            if any(row.get(field) is not None for field in D5_FIELDS):
+                raise AssertionError(f"S6 gold row materialize D5 tại {key}.")
+            if bool(row["target_may_reference_removed_gold"]):
+                raise AssertionError(f"S6 gold row removed-gold flag sai tại {key}.")
+        else:
+            no_gold_count += 1
+            expected_order = tuple(
+                "D5" if label == "G" else label for label in parent_order
+            )
+            if order != expected_order:
+                raise AssertionError(f"S6 no-gold replacement order sai tại {key}.")
+            if int(row["gold_position"]) != 0:
+                raise AssertionError(f"S6 no-gold gold_position sai tại {key}.")
+            replacement = int(row["replacement_position"])
+            if replacement != parent_order.index("G") + 1:
+                raise AssertionError(f"S6 no-gold replacement_position sai tại {key}.")
+            replacement_positions[replacement] += 1
+            if any(row.get(field) is None for field in D5_FIELDS):
+                raise AssertionError(f"S6 no-gold row thiếu D5 metadata tại {key}.")
+            if not bool(row["target_may_reference_removed_gold"]):
+                raise AssertionError(f"S6 no-gold removed-gold flag sai tại {key}.")
+            if normalize_text(row["golden_context"]) in set(normalized_visible):
+                raise AssertionError(f"S6 no-gold context vẫn chứa G tại {key}.")
+
+        distractor_limit = 4 if has_gold else 5
+        for number in range(1, distractor_limit + 1):
+            if contains_answer(row[f"distractor_{number}"], row["answer"]):
+                raise AssertionError(f"S6 D{number} chứa answer tại {key}.")
+
+    expected_no_gold = round(len(parent) * (100 - GOLD_PERCENT) / 100)
+    if no_gold_count != expected_no_gold:
+        raise AssertionError(
+            f"S6 parent sai P80 ratio: expected={expected_no_gold:,}, "
+            f"actual={no_gold_count:,}."
+        )
+    validate_replacement_distribution(
+        replacement_positions, len(parent), no_gold_count, "S6 parent"
+    )
+    duplicate_statistics = answer_only_duplicate_statistics(parent)
+    print(
+        f"S6 parent validation for S7: PASS; rows={len(parent):,}; "
+        f"gold={len(parent) - no_gold_count:,}; no_gold={no_gold_count:,}; "
+        f"duplicate_audit={duplicate_statistics}."
+    )
+    return duplicate_statistics
+
+
+def select_answer_only_parent(parent, amount):
+    if amount is None or amount >= len(parent):
+        return parent
+    no_gold_needed = round(amount * (100 - GOLD_PERCENT) / 100)
+    no_gold_positions = []
+    gold_positions = []
+    for position, has_gold in enumerate(parent["has_gold"]):
+        (gold_positions if bool(has_gold) else no_gold_positions).append(position)
+    selected = no_gold_positions[:no_gold_needed] + gold_positions[
+        : amount - no_gold_needed
+    ]
+    if len(selected) != amount:
+        raise ValueError("Không đủ từng P80 stratum cho S7 --amount.")
+    return parent.select(sorted(selected))
+
+
+def materialize_answer_only_view(parent, args):
+    """Derive S7 without copying or recomputing retrieval logic."""
+
+    parent_columns = tuple(parent.column_names)
+    rows = []
+    for parent_row in parent:
+        row = dict(parent_row)
+        source_cot = row.pop("CoT")
+        row["scenario"] = ANSWER_ONLY_SCENARIO
+        # The answer is byte-identical, but the complete assistant target is no
+        # longer the parent's CoT+Answer target.
+        row["target_unchanged_from_source"] = False
+        row["answer_unchanged_from_source"] = True
+        row["target_format"] = ANSWER_ONLY_TARGET_FORMAT
+        row["cot_in_target"] = False
+        row["cot_removed_from_parent"] = True
+        row["target_format_changed_from_parent"] = True
+        row["parent_scenario"] = SCENARIO
+        row["parent_dataset"] = args.parent_dataset
+        row["parent_revision"] = args.parent_revision
+        row["source_cot_sha256"] = hashlib.sha256(
+            str(source_cot).encode("utf-8")
+        ).hexdigest()
+        row["parent_target_sha256"] = row_hash(
+            parent_row, ("CoT", "answer")
+        )
+        row["parent_row_sha256"] = row_hash(parent_row, parent_columns)
+        rows.append(row)
+    return Dataset.from_list(rows)
+
+
+def validate_answer_only_output(output, parent, args):
+    if "CoT" in output.column_names:
+        raise AssertionError("S7 Answer-only output không được chứa cột CoT.")
+    if len(output) != len(parent):
+        raise AssertionError(
+            f"S7 output/parent size mismatch: {len(output)}/{len(parent)}."
+        )
+    new_fields = {
+        "answer_unchanged_from_source",
+        "target_format",
+        "cot_in_target",
+        "cot_removed_from_parent",
+        "target_format_changed_from_parent",
+        "parent_scenario",
+        "parent_dataset",
+        "parent_revision",
+        "source_cot_sha256",
+        "parent_target_sha256",
+        "parent_row_sha256",
+    }
+    expected_columns = (set(parent.column_names) - {"CoT"}).union(new_fields)
+    actual_columns = set(output.column_names)
+    if actual_columns != expected_columns:
+        raise AssertionError(
+            "S7 schema drift: "
+            f"missing={sorted(expected_columns - actual_columns)}, "
+            f"unexpected={sorted(actual_columns - expected_columns)}."
+        )
+
+    parent_by_id = {str(row["source_row_id"]): row for row in parent}
+    if len(parent_by_id) != len(parent):
+        raise AssertionError("S6 parent trùng source_row_id trước S7 audit.")
+    parent_columns = tuple(parent.column_names)
+    inherited_fields = set(parent.column_names) - {
+        "CoT",
+        "scenario",
+        "target_unchanged_from_source",
+    }
+    seen = set()
+    no_gold_count = 0
+    for row in output:
+        key = str(row["source_row_id"])
+        if key in seen:
+            raise AssertionError(f"S7 output trùng source_row_id={key}.")
+        seen.add(key)
+        parent_row = parent_by_id.get(key)
+        if parent_row is None:
+            raise AssertionError(f"S7 output có ID ngoài S6 parent: {key}.")
+        drifted = [
+            field
+            for field in inherited_fields
+            if not values_equal(row.get(field), parent_row.get(field))
+        ]
+        if drifted:
+            raise AssertionError(
+                f"S7 thay đổi inherited S6 fields tại {key}: {sorted(drifted)}."
+            )
+        if row["scenario"] != ANSWER_ONLY_SCENARIO:
+            raise AssertionError(f"S7 scenario sai tại {key}.")
+        if bool(row["target_unchanged_from_source"]):
+            raise AssertionError(f"S7 target-change flag sai tại {key}.")
+        if not bool(row["answer_unchanged_from_source"]):
+            raise AssertionError(f"S7 answer-change flag sai tại {key}.")
+        if row["target_format"] != ANSWER_ONLY_TARGET_FORMAT:
+            raise AssertionError(f"S7 target_format sai tại {key}.")
+        if bool(row["cot_in_target"]):
+            raise AssertionError(f"S7 cot_in_target phải false tại {key}.")
+        if not bool(row["cot_removed_from_parent"]):
+            raise AssertionError(f"S7 cot_removed flag sai tại {key}.")
+        if not bool(row["target_format_changed_from_parent"]):
+            raise AssertionError(f"S7 target-format-change flag sai tại {key}.")
+        if row["parent_scenario"] != SCENARIO:
+            raise AssertionError(f"S7 parent scenario sai tại {key}.")
+        if row["parent_dataset"] != args.parent_dataset:
+            raise AssertionError(f"S7 parent dataset sai tại {key}.")
+        if row["parent_revision"] != args.parent_revision:
+            raise AssertionError(f"S7 parent revision sai tại {key}.")
+        expected_cot_hash = hashlib.sha256(
+            str(parent_row["CoT"]).encode("utf-8")
+        ).hexdigest()
+        if row["source_cot_sha256"] != expected_cot_hash:
+            raise AssertionError(f"S7 source CoT hash sai tại {key}.")
+        if row["parent_target_sha256"] != row_hash(
+            parent_row, ("CoT", "answer")
+        ):
+            raise AssertionError(f"S7 parent target hash sai tại {key}.")
+        if row["parent_row_sha256"] != row_hash(parent_row, parent_columns):
+            raise AssertionError(f"S7 parent row hash sai tại {key}.")
+        if (
+            row["answer"] is None
+            or not str(row["answer"]).strip()
+            or normalize_quality_value(row["answer"]) in INVALID_TARGET_VALUES
+        ):
+            raise AssertionError(f"S7 answer không hợp lệ tại {key}.")
+
+        # Revalidate visible identity after Arrow round-trips; all document and
+        # order fields above must remain byte-identical to the S6 parent.
+        order, visible_documents = _answer_only_visible_documents(row)
+        if row["context"] != combine_documents(visible_documents):
+            raise AssertionError(f"S7 context/order mismatch tại {key}.")
+        if len({normalize_text(value) for value in visible_documents}) != 5:
+            raise AssertionError(f"S7 có visible document trùng tại {key}.")
+        if not bool(row["has_gold"]):
+            no_gold_count += 1
+            if "G" in order or normalize_text(row["golden_context"]) in {
+                normalize_text(value) for value in visible_documents
+            }:
+                raise AssertionError(f"S7 no-gold context chứa G tại {key}.")
+
+    if seen != set(parent_by_id):
+        raise AssertionError("S7 output không phủ đúng exact S6 parent cohort.")
+    expected_no_gold = round(len(output) * (100 - GOLD_PERCENT) / 100)
+    if no_gold_count != expected_no_gold:
+        raise AssertionError(
+            f"S7 output sai P80 ratio: expected={expected_no_gold:,}, "
+            f"actual={no_gold_count:,}."
+        )
+    parent_duplicate_stats = answer_only_duplicate_statistics(parent)
+    output_duplicate_stats = answer_only_duplicate_statistics(output)
+    if (
+        output_duplicate_stats["semantic_duplicate_rows_answer_only"]
+        != parent_duplicate_stats["semantic_duplicate_rows_answer_only"]
+    ):
+        raise AssertionError("S7 semantic duplicate audit drifted from S6 parent.")
+    statistics = {
+        "rows": len(output),
+        "gold": len(output) - no_gold_count,
+        "no_gold": no_gold_count,
+        "duplicate_audit": parent_duplicate_stats,
+        "source_row_id_duplicates": 0,
+        "visible_document_duplicates_within_row": 0,
+        "target_mismatch": 0,
+        "inherited_field_mismatch": 0,
+        "cot_column_present": False,
+    }
+    print(f"S7 Answer-only output validation: PASS; {statistics}")
+    return statistics
+
+
+def enforce_answer_only_expected_remote_counts(
+    args, config, parent, canonical_train, canonical_test
+):
+    if any(
+        (args.parent_file, args.benchmark_train_file, args.benchmark_test_file)
+    ):
+        return
+    expected = (
+        config.expected_parent_rows,
+        config.expected_canonical_train_rows,
+        config.expected_test_rows,
+    )
+    actual = (len(parent), len(canonical_train), len(canonical_test))
+    if actual != expected:
+        raise AssertionError(
+            f"Exact pinned {args.domain.upper()} S7 counts drifted: "
+            f"expected parent/train/test={expected}, actual={actual}."
+        )
+
+
+def main_answer_only(argv=None, expected_config=None):
+    """Create and audit S7 from S6 without entering the S6 retrieval path."""
+
+    args = finalize_answer_only_args(parse_answer_only_args(argv))
+    validate_answer_only_wrapper_contract(args, expected_config)
+    validate_answer_only_hub_revision_pins(args)
+    token = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_HUB_TOKEN")
+    if args.push_to_hub and not token:
+        raise ValueError("--push-to-hub cần HF_TOKEN hoặc HUGGING_FACE_HUB_TOKEN.")
+
+    print(f"Domain: {args.domain.upper()}")
+    print(f"Scenario: {ANSWER_ONLY_SCENARIO}")
+    print(
+        f"Pinned S6 parent: {args.parent_file or args.parent_dataset}@"
+        f"{args.parent_revision}"
+    )
+    print(
+        "Contract: inherit exact P80 five-document input/provenance; "
+        "remove CoT column and train target as Answer-only; no retrieval."
+    )
+
+    parent, canonical_train, canonical_test = load_answer_only_inputs(args, token)
+    validate_answer_only_parent(parent, args)
+    validate_canonical_alignment(parent, canonical_train, canonical_test)
+    config = ANSWER_ONLY_DOMAIN_CONFIGS[args.domain]
+    enforce_answer_only_expected_remote_counts(
+        args, config, parent, canonical_train, canonical_test
+    )
+    parent = select_answer_only_parent(parent, args.amount)
+    output = materialize_answer_only_view(parent, args)
+    statistics = validate_answer_only_output(output, parent, args)
+    print(output)
+    print(
+        output.select_columns(
+            [
+                "source_row_id",
+                "question",
+                "has_gold",
+                "document_order",
+                "target_format",
+                "cot_in_target",
+                "parent_revision",
+            ]
+        ).select(range(min(5, len(output))))
+    )
+    if args.validate_only:
+        print("S7 validate-only: PASS; không ghi file và không push Hub.")
+        return output
+    if args.output_parquet:
+        output.to_parquet(args.output_parquet)
+        print(f"Saved local S7 output: {args.output_parquet}")
+    if args.push_to_hub:
+        commit_info = output.push_to_hub(
+            args.output_dataset,
+            private=not args.public,
+            token=token,
+        )
+        revision = str(getattr(commit_info, "oid", ""))
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise RuntimeError(
+                "S7 Hub push không trả exact 40-char revision; chưa được train."
+            )
+        uploaded = load_dataset(
+            args.output_dataset, split="train", revision=revision, token=token
+        )
+        validate_answer_only_output(uploaded, parent, args)
+        print(
+            "Post-push exact-revision S7 reload audit: PASS; "
+            f"dataset={args.output_dataset}@{revision}; "
+            f"rows={statistics['rows']:,}."
+        )
+        print("Training gate: pin exact S7 revision trước khi tạo/chạy trainer.")
+    else:
+        print("Dry run only. Add --push-to-hub to upload the S7 dataset.")
     return output
 
 

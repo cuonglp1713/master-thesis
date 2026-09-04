@@ -1,12 +1,15 @@
-"""Các hàm dùng chung để train các scenario RAFT -> CoT + Answer.
+"""Các hàm dùng chung để train các scenario RAFT.
 
 Mỗi domain chỉ cần khai báo prompt và các giá trị khác biệt trong file training
 riêng. Module này giữ chung data cleaning, deterministic document shuffling,
 IQR, tokenization, QLoRA và Trainer. ``document_mode`` tách riêng đường dữ liệu
 P100 (G+D1+D2), family PMIX ba-docs với tỷ lệ P do config khai báo, P100
 năm-docs (G+D1+D2+D3+D4), và PMIX năm-docs (G+D1..D4 hoặc D1..D5);
-recipe train giữ nguyên. Legacy mode name của P80 ba-docs vẫn được hỗ trợ để
-không đổi config hoặc artifact manifest của các run đã hoàn thành.
+recipe train giữ nguyên. ``target_format`` tách opt-in S7 Answer-only
+khỏi target CoT+Answer mặc định; các config cũ không khai báo field này nên
+vẫn đi qua đúng code path và prompt trước đây. Legacy mode name của P80
+ba-docs vẫn được hỗ trợ để không đổi config hoặc artifact manifest của
+các run đã hoàn thành.
 """
 
 import argparse
@@ -103,8 +106,30 @@ PMIX_5DOCS_REQUIRED_SOURCE_COLUMNS = [
     "CoT",
     "answer",
 ]
+COT_ANSWER_TARGET_FORMAT = "cot_answer"
+ANSWER_ONLY_TARGET_FORMAT = "answer_only"
+SUPPORTED_TARGET_FORMATS = {
+    COT_ANSWER_TARGET_FORMAT,
+    ANSWER_ONLY_TARGET_FORMAT,
+}
+ANSWER_ONLY_PMIX_5DOCS_REQUIRED_SOURCE_COLUMNS = [
+    column for column in PMIX_5DOCS_REQUIRED_SOURCE_COLUMNS if column != "CoT"
+] + [
+    "answer_unchanged_from_source",
+    "target_format",
+    "cot_in_target",
+    "cot_removed_from_parent",
+    "target_format_changed_from_parent",
+    "parent_scenario",
+    "parent_dataset",
+    "parent_revision",
+    "source_cot_sha256",
+    "parent_target_sha256",
+    "parent_row_sha256",
+]
 REQUIRED_COLUMNS = ["context", "question", "CoT", "answer"]
 TRAINING_COLUMNS = REQUIRED_COLUMNS + ["max_length"]
+ANSWER_ONLY_REQUIRED_COLUMNS = ["context", "question", "answer"]
 INVALID_TARGET_VALUES = {
     "",
     "null",
@@ -136,6 +161,11 @@ class DomainTrainingConfig:
     eval_batch_size: int = EVAL_BATCH_SIZE
     gradient_accumulation_steps: int = GRADIENT_ACCUMULATION_STEPS
     expected_records_after_deduplication: int | None = None
+    target_format: str = COT_ANSWER_TARGET_FORMAT
+    parent_dataset_id: str | None = None
+    parent_dataset_revision: str | None = None
+    expected_gold_records_after_deduplication: int | None = None
+    expected_no_gold_records_after_deduplication: int | None = None
 
     @property
     def version(self):
@@ -162,6 +192,17 @@ class DomainTrainingConfig:
         if self.document_mode == "q_g_d1_d2":
             return "q_g_d1_d2"
         return self.scenario_name.casefold()
+
+
+def target_columns_for_config(config):
+    """Return the causal-LM text columns without changing legacy constants."""
+    if config.target_format == ANSWER_ONLY_TARGET_FORMAT:
+        return ANSWER_ONLY_REQUIRED_COLUMNS
+    return REQUIRED_COLUMNS
+
+
+def training_columns_for_config(config):
+    return target_columns_for_config(config) + ["max_length"]
 
 
 def parse_args(config):
@@ -350,6 +391,34 @@ def finalize_runtime_args(args, config):
     }
     if config.document_mode not in supported_document_modes:
         raise ValueError(f"document_mode không hỗ trợ: {config.document_mode}")
+    if config.target_format not in SUPPORTED_TARGET_FORMATS:
+        raise ValueError(f"target_format không hỗ trợ: {config.target_format}")
+    if config.target_format == ANSWER_ONLY_TARGET_FORMAT:
+        if config.document_mode != PMIX_5DOCS_DOCUMENT_MODE:
+            raise ValueError(
+                "Answer-only hiện chỉ hỗ trợ S7 document_mode=raft_pmix_5docs."
+            )
+        if not config.parent_dataset_id or not re.fullmatch(
+            r"[0-9a-f]{40}", str(config.parent_dataset_revision or "")
+        ):
+            raise ValueError(
+                "S7 Answer-only phải pin parent_dataset_id và exact 40-char "
+                "parent_dataset_revision."
+            )
+        expected_strata = (
+            config.expected_gold_records_after_deduplication,
+            config.expected_no_gold_records_after_deduplication,
+        )
+        if config.expected_records_after_deduplication is None or any(
+            value is None or value <= 0 for value in expected_strata
+        ):
+            raise ValueError(
+                "S7 Answer-only phải khóa exact total/gold/no-gold counts sau dedup."
+            )
+        if sum(expected_strata) != config.expected_records_after_deduplication:
+            raise ValueError(
+                "S7 Answer-only expected gold/no-gold không khớp total sau dedup."
+            )
     if config.document_mode in PMIX_DOCUMENT_MODES:
         if config.mix_gold_percent is None or not 0 < config.mix_gold_percent < 100:
             raise ValueError(
@@ -715,6 +784,8 @@ def align_scenario_to_canonical_train(
 
 def source_columns_for_config(config):
     if config.document_mode == PMIX_5DOCS_DOCUMENT_MODE:
+        if config.target_format == ANSWER_ONLY_TARGET_FORMAT:
+            return ANSWER_ONLY_PMIX_5DOCS_REQUIRED_SOURCE_COLUMNS
         return PMIX_5DOCS_REQUIRED_SOURCE_COLUMNS
     if config.document_mode == P100_5DOCS_DOCUMENT_MODE:
         return P100_5DOCS_REQUIRED_SOURCE_COLUMNS
@@ -730,12 +801,31 @@ def validate_source_schema(dataset, config):
     ]
     if missing:
         raise ValueError("Dataset thiếu các cột dùng để train: " + ", ".join(missing))
+    if (
+        config.target_format == ANSWER_ONLY_TARGET_FORMAT
+        and "CoT" in dataset.column_names
+    ):
+        raise ValueError("S7 Answer-only training dataset không được chứa cột CoT.")
     if len(dataset) == 0:
         raise ValueError("Dataset không có record nào.")
 
 
 def create_instruction_from_values(context, question, cot, answer, config):
     """Phần sau đoạn mở đầu giống hệt các notebook WIKI và MEDICAL."""
+    if config.target_format == ANSWER_ONLY_TARGET_FORMAT:
+        return f"""{config.instruction_intro} Hãy:
+- Phân tích và sử dụng thông tin phù hợp từ các ngữ cảnh để trả lời câu hỏi
+- Trả lời trực tiếp, ngắn gọn và đầy đủ
+- Trích dẫn nguồn cụ thể khi cần thiết
+- Thừa nhận khi ngữ cảnh không đủ thông tin
+- Không trình bày chuỗi suy luận nội bộ
+
+Hãy tuân theo format:
+Câu trả lời: <câu trả lời cuối cùng>
+
+Ngữ cảnh: {context}
+Câu hỏi: {question}
+Câu trả lời: {answer}"""
     return f"""{config.instruction_intro} Hãy:
 - Phân tích và sử dụng thông tin phù hợp từ các ngữ cảnh để trả lời câu hỏi
 - Trình bày quá trình suy luận theo các bước rõ ràng
@@ -760,7 +850,7 @@ def create_instruction(row, config):
     return create_instruction_from_values(
         row.context,
         row.question,
-        row.CoT,
+        getattr(row, "CoT", None),
         row.answer,
         config,
     )
@@ -1346,9 +1436,8 @@ def _clean_raft_pmix_5docs_dataframe(dataset, args, config):
     if config.mix_gold_percent is None or not 0 < config.mix_gold_percent < 100:
         raise ValueError("PMIX-5DOCS cần mix_gold_percent trong khoảng (0, 100).")
 
-    dataframe = dataset.select_columns(
-        PMIX_5DOCS_REQUIRED_SOURCE_COLUMNS
-    ).to_pandas()
+    answer_only = config.target_format == ANSWER_ONLY_TARGET_FORMAT
+    dataframe = dataset.select_columns(source_columns_for_config(config)).to_pandas()
     initial_records = len(dataframe)
     if dataframe["source_row_id"].duplicated().any():
         raise ValueError("PMIX-5DOCS có source_row_id trùng trước data cleaning.")
@@ -1363,9 +1452,10 @@ def _clean_raft_pmix_5docs_dataframe(dataset, args, config):
         "document_order",
         "parent_document_order",
         "question",
-        "CoT",
         "answer",
     ]
+    if not answer_only:
+        common_required.insert(-1, "CoT")
     empty_mask = dataframe[common_required].isna().any(axis=1)
     for column in common_required:
         empty_mask |= dataframe[column].astype(str).str.strip().eq("")
@@ -1382,11 +1472,11 @@ def _clean_raft_pmix_5docs_dataframe(dataset, args, config):
     unexpected_gold_d5_mask = gold_mask & dataframe["distractor_5"].notna()
     invalid_has_gold_mask = ~valid_has_gold_mask
 
-    cot_normalized = dataframe["CoT"].map(normalize_quality_value)
     answer_normalized = dataframe["answer"].map(normalize_quality_value)
-    placeholder_mask = cot_normalized.isin(
-        INVALID_TARGET_VALUES
-    ) | answer_normalized.isin(INVALID_TARGET_VALUES)
+    placeholder_mask = answer_normalized.isin(INVALID_TARGET_VALUES)
+    if not answer_only:
+        cot_normalized = dataframe["CoT"].map(normalize_quality_value)
+        placeholder_mask |= cot_normalized.isin(INVALID_TARGET_VALUES)
     short_question_mask = (
         dataframe["question"].astype(str).str.strip().str.len()
         < args.min_question_chars
@@ -1418,13 +1508,54 @@ def _clean_raft_pmix_5docs_dataframe(dataset, args, config):
         "scenario": ~dataframe["scenario"].eq(expected_scenario),
         "gold_percent": ~dataframe["gold_percent"].eq(config.mix_gold_percent),
         "document_count": ~dataframe["document_count"].eq(5),
-        "target_unchanged_from_source": ~dataframe[
-            "target_unchanged_from_source"
-        ].eq(True),
         "target_may_reference_removed_gold": ~dataframe[
             "target_may_reference_removed_gold"
         ].eq(~dataframe["has_gold"]),
     }
+    if answer_only:
+        sha256_pattern = r"[0-9a-f]{64}"
+        invalid_contract.update(
+            {
+                "target_unchanged_from_source": ~dataframe[
+                    "target_unchanged_from_source"
+                ].eq(False),
+                "answer_unchanged_from_source": ~dataframe[
+                    "answer_unchanged_from_source"
+                ].eq(True),
+                "target_format": ~dataframe["target_format"].eq(
+                    ANSWER_ONLY_TARGET_FORMAT
+                ),
+                "cot_in_target": ~dataframe["cot_in_target"].eq(False),
+                "cot_removed_from_parent": ~dataframe[
+                    "cot_removed_from_parent"
+                ].eq(True),
+                "target_format_changed_from_parent": ~dataframe[
+                    "target_format_changed_from_parent"
+                ].eq(True),
+                "parent_scenario": ~dataframe["parent_scenario"].eq(
+                    "RAFT_PMIX_P80_5DOCS_CoT_A"
+                ),
+                "parent_dataset": ~dataframe["parent_dataset"].eq(
+                    config.parent_dataset_id
+                ),
+                "parent_revision": ~dataframe["parent_revision"].eq(
+                    config.parent_dataset_revision
+                ),
+                "source_cot_sha256": ~dataframe["source_cot_sha256"]
+                .astype(str)
+                .str.fullmatch(sha256_pattern, na=False),
+                "parent_target_sha256": ~dataframe["parent_target_sha256"]
+                .astype(str)
+                .str.fullmatch(sha256_pattern, na=False),
+                "parent_row_sha256": ~dataframe["parent_row_sha256"]
+                .astype(str)
+                .str.fullmatch(sha256_pattern, na=False),
+            }
+        )
+    else:
+        invalid_contract["target_unchanged_from_source"] = ~dataframe[
+            "target_unchanged_from_source"
+        ].eq(True)
     contract_failures = {
         name: int(mask.sum())
         for name, mask in invalid_contract.items()
@@ -1530,7 +1661,25 @@ def _clean_raft_pmix_5docs_dataframe(dataset, args, config):
                 f"PMIX-5DOCS no-gold context vẫn chứa G tại {row.source_row_id}."
             )
         validated_orders.append(order)
-        visible_document_sets.append(tuple(sorted(normalized_visible)))
+        if answer_only:
+            # S7 can collapse more rows after removing CoT.  Keep only a
+            # fixed-size semantic digest instead of a second in-memory copy of
+            # five normalized documents per row; this materially lowers peak
+            # RAM for WIKI while leaving the legacy CoT path byte-for-byte.
+            identity_payload = json.dumps(
+                [
+                    normalize_identity_text(row.question),
+                    sorted(normalized_visible),
+                    normalize_identity_text(row.answer),
+                ],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            visible_document_sets.append(
+                hashlib.sha256(identity_payload.encode("utf-8")).digest()
+            )
+        else:
+            visible_document_sets.append(tuple(sorted(normalized_visible)))
 
     dataframe["validated_document_order"] = validated_orders
     dataframe["visible_document_set"] = visible_document_sets
@@ -1540,25 +1689,34 @@ def _clean_raft_pmix_5docs_dataframe(dataset, args, config):
     duplicate_gold = 0
     duplicate_no_gold = 0
     if args.deduplicate:
-        normalized_identity = dataframe[["question", "CoT", "answer"]].copy()
-        for column in normalized_identity.columns:
-            normalized_identity[column] = normalized_identity[column].map(
-                normalize_identity_text
+        if answer_only:
+            duplicate_mask = dataframe["visible_document_set"].duplicated(
+                keep="first"
             )
-        normalized_identity["visible_document_set"] = dataframe[
-            "visible_document_set"
-        ]
-        duplicate_mask = normalized_identity.duplicated(keep="first")
+            normalized_identity = None
+        else:
+            normalized_identity = dataframe[["question", "CoT", "answer"]].copy()
+            for column in normalized_identity.columns:
+                normalized_identity[column] = normalized_identity[column].map(
+                    normalize_identity_text
+                )
+            normalized_identity["visible_document_set"] = dataframe[
+                "visible_document_set"
+            ]
+            duplicate_mask = normalized_identity.duplicated(keep="first")
         duplicate_gold = int((duplicate_mask & dataframe["has_gold"]).sum())
         duplicate_no_gold = int((duplicate_mask & ~dataframe["has_gold"]).sum())
         dataframe = dataframe.loc[~duplicate_mask].copy()
-        del normalized_identity, duplicate_mask
+        del duplicate_mask
+        if normalized_identity is not None:
+            del normalized_identity
 
     duplicates_removed = records_before_deduplication - len(dataframe)
     cleaning_statistics["deduplicate_enabled"] = args.deduplicate
     cleaning_statistics["deduplication_identity"] = (
-        "visible_document_set(5)+question+CoT+answer "
-        "(NFC/casefold; order and source roles ignored)"
+        "visible_document_set(5)+question+"
+        + ("answer " if answer_only else "CoT+answer ")
+        + "(NFC/casefold; order and source roles ignored)"
     )
     cleaning_statistics["component_duplicates_removed"] = duplicates_removed
     cleaning_statistics["exact_duplicates_removed"] = duplicates_removed
@@ -1585,6 +1743,19 @@ def _clean_raft_pmix_5docs_dataframe(dataset, args, config):
             "PMIX-5DOCS component-level dedup count drifted: "
             f"expected={expected_after_dedup:,}, actual={len(dataframe):,}."
         )
+    if full_remote_run and args.deduplicate and answer_only:
+        actual_gold_after_dedup = int(dataframe["has_gold"].sum())
+        actual_no_gold_after_dedup = len(dataframe) - actual_gold_after_dedup
+        expected_strata = (
+            config.expected_gold_records_after_deduplication,
+            config.expected_no_gold_records_after_deduplication,
+        )
+        actual_strata = (actual_gold_after_dedup, actual_no_gold_after_dedup)
+        if actual_strata != expected_strata:
+            raise AssertionError(
+                "S7 Answer-only dedup strata drifted: "
+                f"expected gold/no-gold={expected_strata}, actual={actual_strata}."
+            )
 
     combined_contexts = []
     golden_positions = []
@@ -1627,7 +1798,9 @@ def _clean_raft_pmix_5docs_dataframe(dataset, args, config):
         "no_gold": int(mix_after_deduplication.get(False, 0)),
     }
     cleaning_statistics["records_after_cleaning"] = len(dataframe)
-    dataframe = dataframe[REQUIRED_COLUMNS + ["has_gold"]].reset_index(drop=True)
+    dataframe = dataframe[
+        target_columns_for_config(config) + ["has_gold"]
+    ].reset_index(drop=True)
 
     print(
         "Data cleaning PMIX-5DOCS: "
@@ -1851,6 +2024,9 @@ def prepare_dataframe(dataset, tokenizer, args, config):
     statistics["canonical_benchmark_revision"] = (
         None if args.dataset_file else args.benchmark_dataset_revision
     )
+    statistics["target_format"] = config.target_format
+    statistics["parent_dataset"] = config.parent_dataset_id
+    statistics["parent_dataset_revision"] = config.parent_dataset_revision
     artifacts_dir = args.artifacts_dir or str(Path(args.output_dir) / "data_stats")
     save_length_artifacts(
         lengths,
@@ -1872,14 +2048,16 @@ def split_dataset(
     train_size,
     min_eval_size=1,
     mix_gold_percent=None,
+    training_columns=None,
 ):
+    selected_training_columns = training_columns or TRAINING_COLUMNS
     validate_split_size(len(dataframe), train_size, min_eval_size)
     if mix_gold_percent is None:
         dataframe = dataframe.sample(
             frac=1, random_state=SHUFFLE_SEED
         ).reset_index(drop=True)
-        train_frame = dataframe.iloc[:train_size][TRAINING_COLUMNS]
-        eval_frame = dataframe.iloc[train_size:][TRAINING_COLUMNS]
+        train_frame = dataframe.iloc[:train_size][selected_training_columns]
+        eval_frame = dataframe.iloc[train_size:][selected_training_columns]
     else:
         import pandas as pd
 
@@ -1932,8 +2110,8 @@ def split_dataset(
             f"gold={actual_eval_gold:,}; "
             f"no_gold={int(eval_mix.get(False, 0)):,}."
         )
-        train_frame = train_frame[TRAINING_COLUMNS]
-        eval_frame = eval_frame[TRAINING_COLUMNS]
+        train_frame = train_frame[selected_training_columns]
+        eval_frame = eval_frame[selected_training_columns]
     return DatasetDict(
         {
             "train": Dataset.from_pandas(train_frame, preserve_index=False),
@@ -1982,6 +2160,15 @@ def validate_pmix_split_size(dataframe, train_size, mix_gold_percent):
 
 
 def preprocess_batch(batch, tokenizer, max_length, config):
+    if config.target_format == ANSWER_ONLY_TARGET_FORMAT:
+        texts = [
+            f"{create_instruction_from_values(context, question, None, answer, config)}"
+            f"{EOS_TOKEN}"
+            for context, question, answer in zip(
+                batch["context"], batch["question"], batch["answer"]
+            )
+        ]
+        return tokenizer(texts, max_length=max_length, truncation=True)
     texts = [
         f"{create_instruction_from_values(context, question, cot, answer, config)}"
         f"{EOS_TOKEN}"
@@ -2027,13 +2214,18 @@ def tokenize_dataset(dataset, tokenizer, max_length, config):
 def validate_without_gpu(dataframe, tokenizer, max_length, args, config):
     if dataframe.empty:
         raise ValueError("Không còn record nào sau bước lọc max_length.")
-    sample_frame = dataframe.iloc[: min(4, len(dataframe))][TRAINING_COLUMNS]
+    training_columns = training_columns_for_config(config)
+    sample_frame = dataframe.iloc[: min(4, len(dataframe))][training_columns]
     if len(sample_frame) < 2:
         raise ValueError("Cần ít nhất 2 record để validate train/test preprocessing.")
     split_point = len(sample_frame) - 1
     # Đi qua đúng split_dataset() như đường training thật để validate luôn giao
     # diện DataFrame -> DatasetDict -> tokenization cho cả train và test.
-    sample_dataset = split_dataset(sample_frame, split_point)
+    sample_dataset = split_dataset(
+        sample_frame,
+        split_point,
+        training_columns=training_columns,
+    )
     tokenized = tokenize_dataset(sample_dataset, tokenizer, max_length, config)
     collator = DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False)
     tokenized_records = [
@@ -2059,7 +2251,8 @@ def validate_without_gpu(dataframe, tokenizer, max_length, args, config):
     print("Validation thành công, không load model weights và không cần GPU.")
     print(
         f"Domain: {config.domain}; scenario={config.scenario_name}; "
-        f"schema train: {REQUIRED_COLUMNS}"
+        f"target_format={config.target_format}; "
+        f"schema train: {target_columns_for_config(config)}"
     )
     print(f"Tokenizer padding_side: {tokenizer.padding_side}")
     print(f"Batch shape: {tuple(batch['input_ids'].shape)}")
@@ -2285,11 +2478,14 @@ def save_dual_final_artifacts(trainer, tokenizer, args, config):
         "domain": config.domain,
         "scenario": config.scenario_name,
         "document_mode": config.document_mode,
+        "target_format": config.target_format,
         "mix_gold_percent": config.mix_gold_percent,
         "base_model": args.model_base,
         "base_model_revision": args.model_revision,
         "dataset": args.dataset_file or args.dataset_id,
         "dataset_revision": None if args.dataset_file else args.dataset_revision,
+        "parent_dataset": config.parent_dataset_id,
+        "parent_dataset_revision": config.parent_dataset_revision,
         "canonical_benchmark_dataset": (
             None if args.dataset_file else args.benchmark_dataset_id
         ),
@@ -2448,6 +2644,7 @@ def train(args, dataset, tokenizer, token, config):
                 "domain": config.domain,
                 "scenario": config.scenario_name,
                 "document_mode": config.document_mode,
+                "target_format": config.target_format,
                 "mix_gold_percent": config.mix_gold_percent,
                 "dataset": args.dataset_file or args.dataset_id,
                 "base_model": args.model_base,
@@ -2455,6 +2652,8 @@ def train(args, dataset, tokenizer, token, config):
                 "dataset_revision": (
                     None if args.dataset_file else args.dataset_revision
                 ),
+                "parent_dataset": config.parent_dataset_id,
+                "parent_dataset_revision": config.parent_dataset_revision,
                 "canonical_benchmark_dataset": (
                     None if args.dataset_file else args.benchmark_dataset_id
                 ),
@@ -2540,6 +2739,7 @@ def run(config):
         validate_final_artifact_targets(args)
         validate_gpu_runtime(args)
     print(f"Domain: {config.domain}")
+    print(f"Target format: {config.target_format}")
     print(f"Dataset: {args.dataset_file or args.dataset_id}")
     if not args.dataset_file:
         print(f"Scenario revision: {args.dataset_revision}")
@@ -2607,6 +2807,7 @@ def run(config):
         args.train_size,
         min_eval_size=args.min_eval_size,
         mix_gold_percent=config.mix_gold_percent,
+        training_columns=training_columns_for_config(config),
     )
     del dataframe
     gc.collect()

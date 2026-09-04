@@ -1,6 +1,6 @@
 # Lệnh chạy training RAFT theo kịch bản và domain
 
-Cập nhật: 29/08/2026.
+Cập nhật: 31/08/2026.
 
 File này thay cho phần ghi chú training rời rạc trong `running_scripts.txt`.
 Các lệnh giả định `HF_TOKEN` và `WANDB_API_KEY` đã có trong environment nên
@@ -23,8 +23,9 @@ thành công trên chính exact dataset revision trước khi bỏ cờ này đ�
   P40 hiện tự suy ra `2.485`; không còn cần override tay.
 - Rolling checkpoint chỉ lưu local. Kết thúc đủ epoch sẽ lưu và upload riêng
   `best-eval-loss` và `last-full-epoch`.
-- `READY` nghĩa là dataset tồn tại, đã qua full remote audit và wrapper đã pin
-  exact SHA. Cả 18 tổ hợp scenario/domain hiện đều ở trạng thái `READY`.
+- `READY` nghĩa là dataset tồn tại, đã qua full remote audit/preflight
+  phù hợp với phase và wrapper đã pin exact SHA. Cả 21 tổ hợp
+  scenario/domain hiện đều ở trạng thái `READY`.
 
 Baseline cũ `L0-QG` (`Q + G -> CoT + Answer`) đã có ba adapter từ notebook và
 được giữ nguyên để benchmark; ma trận dưới đây là các scenario có Python
@@ -40,6 +41,7 @@ trainer trong pipeline hiện tại, không yêu cầu fine-tune lại baseline 
 | `PMIX-P40-3DOCS` | READY | READY | READY |
 | `S5-P100-5DOCS` | READY | READY | READY |
 | `S6-PMIX-P80-5DOCS` | READY | READY | READY |
+| `S7-PMIX-P80-5DOCS-A` | READY | READY | READY |
 
 Exact dataset revision matrix:
 
@@ -51,6 +53,7 @@ Exact dataset revision matrix:
 | `PMIX-P40-3DOCS` | `fca96ea6fd9948d0a0be0636844554790da1beb4` | `95769229938395683e5bd3c70f0ea28e71f3b846` | `81256eb4f5f29457b17ee269050b47f247663c7d` |
 | `S5-P100-5DOCS` | `62978c379c309c35869598979388eb57c08ca94b` | `25fdaa7cf7f08fbf9178446a8191b617f77142b2` | `561f1f0fe19ba602e27e83662a69352c0f3e7764` |
 | `S6-PMIX-P80-5DOCS` | `98df7c1f50685f7e96ad342d373392f21bb49010` | `da771d5ac6e809757f99e07d2fdc8a3a344e937c` | `f0b60e82dd865ef470d8a8072089cdf09b6d4372` |
+| `S7-PMIX-P80-5DOCS-A` | `1cfbf24e59382ecf956ea19a724e25927ed8e06a` | `633aa27ce157492af0970867c8cb69db83cba93e` | `51711ccdb2f33a444bf9f7f1ab68115dbc36fea1` |
 
 ## 1. P100-3DOCS — `Q + G + D1 + D2 -> CoT + Answer`
 
@@ -348,6 +351,78 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_cot_a/wiki/data_stats
 ```
 
+## 7. S7-PMIX-P80-5DOCS-A — Answer-only
+
+Document intervention giữ nguyên S6: `80% G+D1+D2+D3+D4`,
+`20% D1+D2+D3+D4+D5`. S7 bỏ hoàn toàn cột/target CoT; training schema
+chỉ còn `context + question + answer`. Trainer kiểm tra exact S7 SHA,
+exact S6 parent SHA trong metadata, ba SHA-256 provenance fields, P80 contract,
+canonical test leakage và dedup identity
+`unordered visible document set + question + answer`.
+
+Full exact-revision `--validate-only` ngày 31/08/2026 đã pass cả ba domain:
+
+| Domain | Raw → semantic unique | Auto `MAX_LENGTH` | Balanced pool | Train / eval |
+|---|---:|---:|---:|---:|
+| LAW | 94.219 → 91.279 | 3.818 | 90.000 | 89.000 / 1.000 |
+| MEDICAL | 121.205 → 117.836 | 3.917 | 117.515 | 116.000 / 1.515 |
+| WIKI | 145.757 → 145.754 | 3.956 | 145.745 | 144.000 / 1.745 |
+
+`MAX_LENGTH` trong bảng là output audit, không được hard-code trong
+wrapper hay command. Mỗi run vẫn tính lại từ full answer-only prompt
+distribution. Trainer dùng NFC/casefold cho dedup; vì vậy LAW loại 2.940
+rows, nhiều hơn 3 rows so với audit whitespace/casefold ở data-processing.
+
+Riêng MEDICAL không thể giữ budget 119.000: sau answer-only dedup chỉ
+còn 117.836 unique rows, và balanced P80 pool tối đa là 117.515. Wrapper
+khóa `train_size=116.000` để giữ exact 80/20, effective batch 4 và
+1.515 eval rows; không tắt dedup để cố giữ budget cũ.
+
+### LAW — revision `1cfbf24e59382ecf956ea19a724e25927ed8e06a`
+
+```bash
+uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_a/training_law.py \
+  --dataset-revision 1cfbf24e59382ecf956ea19a724e25927ed8e06a \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_a/law/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_a/training_law.py \
+  --dataset-revision 1cfbf24e59382ecf956ea19a724e25927ed8e06a \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_a/law/data_stats
+```
+
+### MEDICAL — revision `633aa27ce157492af0970867c8cb69db83cba93e`
+
+```bash
+uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_a/training_medical.py \
+  --dataset-revision 633aa27ce157492af0970867c8cb69db83cba93e \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_a/medical/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_a/training_medical.py \
+  --dataset-revision 633aa27ce157492af0970867c8cb69db83cba93e \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_a/medical/data_stats
+```
+
+### WIKI — revision `51711ccdb2f33a444bf9f7f1ab68115dbc36fea1`
+
+```bash
+uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_a/training_wiki.py \
+  --dataset-revision 51711ccdb2f33a444bf9f7f1ab68115dbc36fea1 \
+  --validate-only --no-push-to-hub --no-wandb \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_a/wiki/data_stats
+
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_a/training_wiki.py \
+  --dataset-revision 51711ccdb2f33a444bf9f7f1ab68115dbc36fea1 \
+  --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_a/wiki/data_stats
+```
+
 ## Checklist trước full GPU run
 
 1. Command `--validate-only` kết thúc bằng `Validation thành công`.
@@ -356,7 +431,8 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
 4. Sau cleaning/MAX_LENGTH còn đủ configured train size và ít nhất 1.000 eval.
 5. PMIX train/eval giữ exact P/(100-P).
 6. Effective batch vẫn bằng 4 và optimizer-step budget đúng:
-   LAW `22.250`, MEDICAL `29.750`, WIKI `36.000`.
+   Mặc định LAW `22.250`, MEDICAL `29.750`, WIKI `36.000`; riêng S7
+   MEDICAL là `29.000` do train budget sau answer-only dedup là 116.000.
 7. GPU pilot của đúng scenario/domain không OOM và nằm trong VRAM budget:
    3DOCS dùng `micro2/eval2/GA2`, 5DOCS dùng `micro1/eval1/GA4`.
 8. Rolling output directory không chứa checkpoint của run cũ, trừ khi chủ động
