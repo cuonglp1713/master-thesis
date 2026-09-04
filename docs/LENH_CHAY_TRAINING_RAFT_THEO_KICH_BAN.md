@@ -1,6 +1,6 @@
 # Lệnh chạy training RAFT theo kịch bản và domain
 
-Cập nhật: 31/08/2026.
+Cập nhật: 04/09/2026.
 
 File này thay cho phần ghi chú training rời rạc trong `running_scripts.txt`.
 Các lệnh giả định `HF_TOKEN` và `WANDB_API_KEY` đã có trong environment nên
@@ -258,6 +258,30 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   --dataset-revision 62978c379c309c35869598979388eb57c08ca94b \
   --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/law/data_stats
 ```
+
+#### Resume riêng run LAW bị ngắt tại `checkpoint-20000`
+
+Chỉ dùng entrypoint này cho đúng run S5 LAW có lịch `22.250` optimizer step và
+rolling checkpoint tại
+`models/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-LAW-Instruct/checkpoint-20000`.
+Script audit `trainer_state.json`, adapter, optimizer, scheduler, RNG và
+`training_args.bin`; tự tính lại `MAX_LENGTH` từ exact dataset revision ở trên;
+giữ `ignore_data_skip=False`; và mở W&B run mới có hậu tố `-v2`.
+
+```bash
+# Preflight checkpoint local, chưa load dataset/model/GPU.
+uv run --frozen python \
+  src/scripts/raft_p100_5docs_cot_a/resume_training_law_checkpoint_20000.py \
+  --preflight-only
+
+# Resume đúng từ persisted global_step=20.000 đến global_step=22.250.
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_p100_5docs_cot_a/resume_training_law_checkpoint_20000.py
+```
+
+Các log `20.001–20.009` nhìn thấy trước lúc interrupt chưa nằm trong checkpoint,
+nên sẽ được tính lại. Trainer bỏ qua đúng 20.000 update đầu (80.000 train
+records với effective batch 4) và tiếp tục 2.250 update/9.000 records còn lại.
 
 ### MEDICAL — revision `25fdaa7cf7f08fbf9178446a8191b617f77142b2`
 
