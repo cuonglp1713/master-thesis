@@ -1,0 +1,76 @@
+{
+  "method": "iqr_upper_fence",
+  "formula": "max(ceil(Q3 + 1.5 * (Q3 - Q1)), minimum length threshold retaining train_size + min_eval_size)",
+  "iqr_multiplier": 1.5,
+  "min": 297,
+  "q1": 1625.0,
+  "median": 1975.0,
+  "q3": 2113.0,
+  "max": 2999,
+  "iqr": 488.0,
+  "iqr_upper_fence": 2845.0,
+  "iqr_max_length": 2845,
+  "minimum_records_to_keep": 145000,
+  "minimum_pool_max_length": 2360,
+  "automatic_max_length": 2845,
+  "selected_max_length": 2845,
+  "records_before_filter": 145757,
+  "records_after_iqr": 145749,
+  "records_removed_by_iqr": 8,
+  "data_cleaning": {
+    "records_initial": 145757,
+    "records_with_empty_common_field": 0,
+    "no_gold_records_with_missing_d3": 0,
+    "records_with_invalid_has_gold": 0,
+    "records_with_placeholder_target": 0,
+    "records_with_short_question": 0,
+    "records_removed_by_quality_rules": 0,
+    "min_question_chars": 10,
+    "deduplicate_enabled": true,
+    "exact_duplicates_removed": 0,
+    "mix_before_deduplication": {
+      "gold": 116606,
+      "no_gold": 29151
+    },
+    "shuffle_documents_enabled": true,
+    "golden_position_counts": {
+      "0": 29151,
+      "1": 38926,
+      "2": 38942,
+      "3": 38738
+    },
+    "mix_after_deduplication": {
+      "gold": 116606,
+      "no_gold": 29151
+    },
+    "records_after_cleaning": 145757
+  },
+  "mix_after_iqr": {
+    "gold": 116599,
+    "no_gold": 29150,
+    "gold_percent": 79.99986277778922
+  },
+  "pmix_pool_balance": {
+    "gold_percent": 80,
+    "before": {
+      "gold": 116599,
+      "no_gold": 29150,
+      "total": 145749
+    },
+    "after": {
+      "gold": 116596,
+      "no_gold": 29149,
+      "total": 145745
+    },
+    "removed": 4
+  },
+  "records_after_filter": 145745,
+  "records_removed": 12,
+  "retention_rate": 0.9999176711924642,
+  "dataset_revision": "241a6a34b1ad79389f234d6cee29c8e94abaf2af",
+  "canonical_benchmark_dataset": "strongpear/wiki_QA_with_context_150k_samples_benchmark_split_v1",
+  "canonical_benchmark_revision": "f360e2fd772baa64cd11415c2317caabdfb41388",
+  "domain": "WIKI",
+  "dataset": "strongpear/wiki_raft_pmix_p80_3docs_cot_a_bge_m3",
+  "train_size": 144000
+}

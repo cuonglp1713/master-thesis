@@ -1,0 +1,76 @@
+{
+  "method": "iqr_upper_fence",
+  "formula": "max(ceil(Q3 + 1.5 * (Q3 - Q1)), minimum length threshold retaining train_size + min_eval_size)",
+  "iqr_multiplier": 1.5,
+  "min": 386,
+  "q1": 1459.0,
+  "median": 1752.0,
+  "q3": 1998.0,
+  "max": 2921,
+  "iqr": 539.0,
+  "iqr_upper_fence": 2806.5,
+  "iqr_max_length": 2807,
+  "minimum_records_to_keep": 120000,
+  "minimum_pool_max_length": 2291,
+  "automatic_max_length": 2807,
+  "selected_max_length": 2807,
+  "records_before_filter": 120676,
+  "records_after_iqr": 120675,
+  "records_removed_by_iqr": 1,
+  "data_cleaning": {
+    "records_initial": 121205,
+    "records_with_empty_common_field": 0,
+    "no_gold_records_with_missing_d3": 0,
+    "records_with_invalid_has_gold": 0,
+    "records_with_placeholder_target": 0,
+    "records_with_short_question": 0,
+    "records_removed_by_quality_rules": 0,
+    "min_question_chars": 10,
+    "deduplicate_enabled": true,
+    "exact_duplicates_removed": 529,
+    "mix_before_deduplication": {
+      "gold": 96964,
+      "no_gold": 24241
+    },
+    "shuffle_documents_enabled": true,
+    "golden_position_counts": {
+      "0": 24167,
+      "1": 32409,
+      "2": 32174,
+      "3": 31926
+    },
+    "mix_after_deduplication": {
+      "gold": 96509,
+      "no_gold": 24167
+    },
+    "records_after_cleaning": 120676
+  },
+  "mix_after_iqr": {
+    "gold": 96508,
+    "no_gold": 24167,
+    "gold_percent": 79.97348249430289
+  },
+  "pmix_pool_balance": {
+    "gold_percent": 80,
+    "before": {
+      "gold": 96508,
+      "no_gold": 24167,
+      "total": 120675
+    },
+    "after": {
+      "gold": 96508,
+      "no_gold": 24127,
+      "total": 120635
+    },
+    "removed": 40
+  },
+  "records_after_filter": 120635,
+  "records_removed": 41,
+  "retention_rate": 0.9996602472736915,
+  "dataset_revision": "4e8120a1d20ef76dab9d7855418ee5a9227dc1be",
+  "canonical_benchmark_dataset": "strongpear/medical_QA_with_context_120k_samples_benchmark_split_v1",
+  "canonical_benchmark_revision": "83aabb4edeab1122730579f5453597ec5bcf0bd8",
+  "domain": "MEDICAL",
+  "dataset": "strongpear/medical_raft_pmix_p80_3docs_cot_a_bge_m3",
+  "train_size": 119000
+}
