@@ -4,15 +4,25 @@
 
 **Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)
 
-**Ngày cập nhật:** 27/08/2026
+**Ngày cập nhật:** 05/09/2026
 
-**Trạng thái hiện tại:** LAW đã hoàn thành cả `S1-QG2H/P100` và
-`S2-PMIX80-3DOCS`; S2 chạy đủ một epoch, upload đủ hai artifact đã pin revision
-và không có dấu hiệu collapse. Từ 27/08/2026, luận văn dùng chiến lược
-**depth-first trên LAW**: một scenario được phép chuyển sang scenario kế tiếp
-sau khi LAW đạt `LAW-PASS`; MEDICAL/WIKI nằm trong replication queue và không
-chặn vòng phát triển. Benchmark split v1 đã freeze; scenario kế tiếp được đăng
-ký trước là `S3-PMIX60-3DOCS` trên LAW.
+**Trạng thái hiện tại:** các full run 3DOCS `S1-P100`, `S2-P80` và `S3-P60`
+đã hoàn thành trên cả ba domain; `S4-P40` đã hoàn thành trên LAW. Theo cập nhật
+trực tiếp của người dùng, training queue hiện đã đi tới
+`S5-P100-5DOCS/WIKI`; LAW và MEDICAL của S5 đã chạy trước đó nhưng screenshot,
+Hub revision và smoke-load artifact chưa được đồng bộ vào repo. Các run vẫn
+tuân theo chiến lược depth-first để mở scenario, sau đó chạy bù replication
+MEDICAL/WIKI. Benchmark split v1 đã freeze nhưng benchmark model chưa bắt đầu.
+Từ 05/09/2026 không mở thêm training scenario; phase ưu tiên chuyển sang
+[kế hoạch benchmark 7 kịch bản](KE_HOACH_BENCHMARK_7_KICH_BAN_RAFT_VI.md).
+Golden benchmark thống nhất đã được push tại
+`strongpear/vi_raft_golden_benchmark_v1@8037679f6333fd7478e6ede0de95eb235b2634b1`,
+chia deterministic 200 calibration/800 final mỗi domain. LAW calibration
+`V1-G` vLLM pilot đã có script/preflight tại
+`src/benchmark/infer_law_calibration.py`; chưa chạy GPU generation. Prediction
+sẽ được upsert theo row (không thêm cột/model và không tạo repo con) vào
+`strongpear/vi_raft_predictions_v1[law_calibration]`; flow hỗ trợ partial run và
+resume theo exact model revision.
 
 **Lý do có V2:** theo dõi lần lượt các scenario retrieval-aware từ baseline `Q_G_CoT_A`, sau đó benchmark và hoàn thành luận văn
 
@@ -20,7 +30,55 @@ ký trước là `S3-PMIX60-3DOCS` trên LAW.
 
 > Tài liệu này thay thế kế hoạch V1 làm roadmap thực thi chính. Kế hoạch V1 vẫn có thể dùng như tài liệu audit benchmark, nhưng khi hai tài liệu khác nhau thì ưu tiên V2.
 
-> **Quy tắc đọc trạng thái:** Section 0 là execution ledger mới nhất và có quyền ưu tiên hơn các phương án nghiên cứu dài hạn ở các section sau. Những nhánh `C1/R1/R2/PMIX/DSF` chưa có artifact trong Section 0 vẫn chỉ là kế hoạch, không được viết như kết quả đã hoàn thành.
+> **Quy tắc đọc trạng thái:** bảng "Tiến độ training theo scenario và domain"
+> ngay bên dưới là nguồn trạng thái mới nhất. Các checkpoint có ngày cũ trong
+> những section sau là nhật ký lịch sử và không được dùng để ghi đè bảng này.
+> `DONE` ở bảng training chưa đồng nghĩa model đã vượt benchmark; kết luận chất
+> lượng chỉ được đưa ra sau benchmark chung.
+
+## Tiến độ training theo scenario và domain
+
+Mốc đồng bộ: **05/09/2026**. Đây là bảng cần cập nhật sau mỗi full run.
+
+| ID / kịch bản | LAW | MEDICAL | WIKI |
+|---|---|---|---|
+| `L0-QG` — `Q + G -> CoT + A` | `DONE — legacy model` | `DONE — legacy model` | `DONE — legacy model` |
+| `S1-P100-3DOCS` — `Q + G + D1 + D2 -> CoT + A` | `DONE — evidence synced` | `DONE — evidence synced` | `DONE — evidence synced` |
+| `S2-PMIX-P80-3DOCS` | `DONE — evidence synced` | `DONE — evidence synced` | `DONE — evidence synced` |
+| `S3-PMIX-P60-3DOCS` | `DONE — evidence synced` | `DONE — evidence synced` | `DONE — evidence synced` |
+| `S4-PMIX-P40-3DOCS` | `DONE — evidence synced` | `IN PROGRESS — queued` | `IN PROGRESS — queued` |
+| `S5-P100-5DOCS` | `DONE — user-reported; evidence pending` | `DONE — user-reported; evidence pending` | **`IN PROGRESS — RUNNING`** |
+| `S6-PMIX-P80-5DOCS-CoT-A` | `IN PROGRESS — queued` | `IN PROGRESS — queued` | `IN PROGRESS — queued` |
+| `S7-PMIX-P80-5DOCS-A` — Answer-only ablation | `IN PROGRESS — queued` | `IN PROGRESS — queued` | `IN PROGRESS — queued` |
+
+Ý nghĩa status:
+
+- `DONE — evidence synced`: log cho thấy epoch `1`, final global step, lưu hai
+  adapter `best-eval-loss`/`last-full-epoch` và upload Hub thành công; curve và
+  data stats đã được đưa vào `src/screen_shot/`.
+- `DONE — user-reported; evidence pending`: queue đã chạy qua theo cập nhật của
+  người dùng, nhưng chưa đủ file trong repo để audit độc lập. Cần bổ sung
+  screenshot, W&B run, Hub revision và smoke-load trước khi khóa artifact.
+- `IN PROGRESS — RUNNING`: process GPU đang chạy tại thời điểm đồng bộ.
+- `IN PROGRESS — queued`: code/data đã sẵn sàng hoặc nằm trong hàng đợi, nhưng
+  chưa có bằng chứng full epoch hoàn tất.
+- `S7` là ablation target-format riêng: vẫn train/infer nhưng so trực tiếp với
+  S6 trên cùng P80/5DOCS; không gộp metric CoT với nhóm CoT+A.
+- `legacy model`: model Q+G đã tồn tại từ giai đoạn notebook ban đầu; vẫn phải
+  pin exact artifact và benchmark bằng cùng protocol với các scenario mới.
+
+Bằng chứng full-run hiện có trong repo:
+
+| Scenario | Domain/step hoàn tất đã xác nhận | Thư mục bằng chứng |
+|---|---|---|
+| `S1-P100-3DOCS` | LAW `22.250`; MEDICAL `29.750`; WIKI `36.000` | `src/screen_shot/q_g_d1_d2_cot_a/` |
+| `S2-PMIX-P80-3DOCS` | LAW `22.250`; MEDICAL `29.750`; WIKI `36.000` | `src/screen_shot/raft_pmix_p80_3docs_cot_a/` |
+| `S3-PMIX-P60-3DOCS` | LAW `22.250`; MEDICAL `29.750`; WIKI `36.000` | `src/screen_shot/raft_pmix_p60_3docs_cot_a/` |
+| `S4-PMIX-P40-3DOCS` | LAW `22.250` | `src/screen_shot/raft_pmix_p40_3docs_cot_a/law/` |
+
+Việc đồng bộ screenshot chỉ xác nhận quá trình training đã kết thúc và upload
+đã được gọi. Trước benchmark vẫn phải pin exact Hub commit của cả hai adapter,
+smoke-load từng adapter và ghi checksum/manifest vào artifact ledger.
 
 ---
 
@@ -36,13 +94,14 @@ Question + Golden context + 2 hard distractors -> CoT + Answer
 
 Đây là nhánh **gold-always-present**, tương ứng `P=100` trong ký hiệu RAFT-style. Stage này đã đưa hard distractors vào training nhưng **chưa** bao gồm nhánh `(1-P)%` không có golden context. Vì vậy không được gọi riêng stage này là full RAFT/PMIX.
 
-**Trạng thái tổng của stage: `PENDING — LAW_DONE, MEDICAL/WIKI_NOT_VERIFIED`.**
+**Trạng thái training của stage: `DONE 3/3 DOMAIN`; trạng thái đóng stage:
+`PENDING ARTIFACT AUDIT + BENCHMARK`.**
 
 | Domain | Dataset scenario trên Hub | Data processing | Training script | Full model |
 |---|---|---|---|---|
 | LAW | `strongpear/law_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | **Hoàn thành 22.250/22.250 step; artifact đã upload** |
-| MEDICAL | `strongpear/medical_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Đang chờ full run/verification |
-| WIKI | `strongpear/wiki_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | Đang chờ full run/verification |
+| MEDICAL | `strongpear/medical_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | **Hoàn thành 29.750/29.750 step; hai artifact đã upload** |
+| WIKI | `strongpear/wiki_q_g_d1_d2_cot_a_bge_m3` | Hoàn thành | Full validation pass | **Hoàn thành 36.000/36.000 step; hai artifact đã upload** |
 
 Ba training wrapper vẫn đọc đúng scenario dataset `*_q_g_d1_d2_cot_a_bge_m3`,
 nhưng repo này chỉ là feature store cung cấp D1/D2. Canonical benchmark
@@ -57,8 +116,8 @@ Artifact ledger tạm thời:
 |---|---|---|---|---|
 | LAW full | `rzji3u4k` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64-{best-eval-loss,last-full-epoch}` | Cả hai ở step 22.250; Hub commit SHA cần pin | Full epoch; `best_eval_loss=0,56649`; upload thành công |
 | LAW diagnostic | `fjz9kvew` | Không dùng làm model kết quả | W&B + screenshot diagnostic | Early-stopped ở epoch 0,5333; chỉ là evidence chẩn đoán |
-| MEDICAL | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64` | `TBD` | Pending |
-| WIKI | `TBD` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64` | `TBD` | Pending |
+| MEDICAL full | `nqi142f0` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64-{best-eval-loss,last-full-epoch}` | Cả hai ở step 29.750; Hub commit SHA cần pin | Full epoch; `best_eval_loss=0,50091`; upload thành công |
+| WIKI full | `g1domji9` | `strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64-{best-eval-loss,last-full-epoch}` | Cả hai ở step 36.000; Hub commit SHA cần pin | Full epoch; `best_eval_loss=0,84862`; upload thành công |
 
 Depth-first LAW scenario ledger cập nhật ngày 27/08/2026:
 
@@ -1483,6 +1542,11 @@ Khuyến nghị dùng pháp luật làm development domain vì report, artifact 
 
 ## 8. Benchmark suite: thiết kế trước, chạy generation sau fine-tuning
 
+> **Scope override 05/09/2026:** protocol thực thi mới nhất nằm tại
+> [KE_HOACH_BENCHMARK_7_KICH_BAN_RAFT_VI.md](KE_HOACH_BENCHMARK_7_KICH_BAN_RAFT_VI.md).
+> Các ID `C1/R1/R2/DSF` bên dưới là phương án nghiên cứu lịch sử, không còn là
+> training scenario phải triển khai ngoài scope bảy scenario S1–S7 đã khóa.
+
 ### 8.0. Execution policy
 
 Benchmark được **thiết kế, kiểm thử và freeze trước** khi tiếp tục full training, nhưng model generation chỉ chạy **sau** khi mỗi run kết thúc. Không generate lại 200–1.000 câu ở mỗi checkpoint.
@@ -2216,10 +2280,13 @@ Ba adapter `Q_G_CoT_A` cũ là baseline cần giữ nguyên. Stage hiện tại 
 
 ```text
 Llama 3.1 8B base -> Q_G_CoT_A adapter          (baseline L0)
-                  -> Q_G_D1_D2_CoT_A adapter    (S1/P100; LAW-PASS)
-                  -> PMIX-P80-3DOCS adapter     (S2; LAW-PASS)
-                  -> PMIX-P60-3DOCS adapter     (S3; next LAW scenario)
-                  -> PMIX-P40-3DOCS adapter     (S4; pre-registered)
+                  -> Q_G_D1_D2_CoT_A adapter    (S1/P100; DONE 3 domains)
+                  -> PMIX-P80-3DOCS adapter     (S2; DONE 3 domains)
+                  -> PMIX-P60-3DOCS adapter     (S3; DONE 3 domains)
+                  -> PMIX-P40-3DOCS adapter     (S4; LAW DONE, replication queued)
+                  -> P100-5DOCS adapter         (S5; WIKI running)
+                  -> PMIX-P80-5DOCS CoT+A       (S6; queued)
+                  -> PMIX-P80-5DOCS Answer-only (S7; ablation riêng, queued)
 ```
 
 Cách tổ chức này đáp ứng đồng thời ba mục tiêu:
@@ -2228,11 +2295,11 @@ Cách tổ chức này đáp ứng đồng thời ba mục tiêu:
 2. cô lập tác động của từng scenario tốt hơn so với chồng nhiều LoRA không kiểm soát;
 3. có đối chứng đủ sạch để bảo vệ trước hội đồng.
 
-LAW full run của cả S1 và S2 đã xác nhận recipe chung ổn định. S2 hoàn thành
-22.250/22.250 steps, best eval `0,5685167`, last eval `0,5685349`; cả best và
-last đã pin Hub revision/checksum. MEDICAL/WIKI của các scenario đã sẵn sàng
-nhưng chuyển vào replication queue theo chiến lược depth-first; chưa được viết
-như kết quả thực nghiệm hoàn thành.
+Full run của S1, S2 và S3 đã hoàn thành trên cả ba domain; log đồng bộ trong
+repo đều cho thấy epoch 1, final step và upload cả best/last. S4 hiện mới có LAW
+hoàn tất. Queue do người dùng báo đã đi tới S5/WIKI; S5 LAW/MEDICAL tạm xem là
+đã chạy nhưng còn thiếu evidence/revision trong repo. Không suy diễn chất lượng
+từ việc run hoàn thành hoặc từ chênh lệch eval loss giữa các mixture.
 
 Trục nghiên cứu kế tiếp là tỷ lệ gold-present: P100 → P80 → P60 → P40, luôn
 giữ ba document slots, target, exact base và update budget. Generation benchmark
@@ -2248,6 +2315,8 @@ là kết quả khoa học hợp lệ về giới hạn của RAFT-style fine-tu
 
 ```text
 Tôi đang làm luận văn thạc sĩ về fine-tuning RAG/RAFT tiếng Việt trên ba domain LAW, WIKI và MEDICAL. Paper chính bắt buộc là paper/2403.10131v2.pdf. Roadmap/source of truth hiện tại là docs/KE_HOACH_HOAN_THANH_LUAN_VAN_RAFT_RAG_V2.md; hãy đọc Section 0, Section 8, Phase 2A và Definition of Done trước khi làm việc.
+
+LATEST STATUS OVERRIDE 05/09/2026: phải đọc bảng "Tiến độ training theo scenario và domain" ở đầu tài liệu trước. L0 đã có 3 legacy model. S1-P100-3DOCS, S2-P80-3DOCS và S3-P60-3DOCS đã full-run xong cả LAW/MEDICAL/WIKI và đã đồng bộ screenshot. S4-P40-3DOCS đã xong LAW, MEDICAL/WIKI còn trong queue. Người dùng báo queue hiện đang chạy S5-P100-5DOCS trên WIKI; LAW/MEDICAL S5 được ghi user-reported DONE nhưng còn chờ đồng bộ screenshot, Hub revision và smoke-load. S6-P80-5DOCS-CoT-A và S7-P80-5DOCS-Answer-only đang queued. Không mở thêm training scenario ngoài S1–S7. S7 vẫn phải infer nhưng thuộc nhóm ablation S6-vs-S7 riêng, không gộp metric CoT với L0/S1–S6. Phase kế tiếp là evaluation theo docs/KE_HOACH_BENCHMARK_7_KICH_BAN_RAFT_VI.md. Golden benchmark strongpear/vi_raft_golden_benchmark_v1@8037679f6333fd7478e6ede0de95eb235b2634b1 đã được tạo từ ba canonical test revision, chia deterministic 200 calibration/800 final mỗi domain. LAW calibration V1-G vLLM pilot dùng src/benchmark/infer_law_calibration.py; lệnh nằm trong docs/LENH_CHAY_INFERENCE_BENCHMARK_RAFT.md. Mọi câu trạng thái cũ hơn ở phần còn lại của handoff chỉ là lịch sử kỹ thuật, không được dùng để hạ trạng thái trong bảng mới nhất.
 
 Baseline đã xác nhận là Q + golden context -> CoT + Answer (`Q_G_CoT_A`), với ba LoRA Llama 3.1 8B hiện có. S1 là Q + G + D1 + D2 -> CoT + Answer (`Q_G_D1_D2_CoT_A`, P=100), dùng hard distractors do BAAI/bge-m3 retrieve top-10 rồi bỏ G. Ba scenario dataset S1 trên Hub đã build và full validation pass:
 - strongpear/law_q_g_d1_d2_cot_a_bge_m3

@@ -1,6 +1,6 @@
 # Lệnh chạy training RAFT theo kịch bản và domain
 
-Cập nhật: 04/09/2026.
+Cập nhật: 05/09/2026.
 
 File này thay cho phần ghi chú training rời rạc trong `running_scripts.txt`.
 Các lệnh giả định `HF_TOKEN` và `WANDB_API_KEY` đã có trong environment nên
@@ -24,8 +24,9 @@ thành công trên chính exact dataset revision trước khi bỏ cờ này đ�
 - Rolling checkpoint chỉ lưu local. Kết thúc đủ epoch sẽ lưu và upload riêng
   `best-eval-loss` và `last-full-epoch`.
 - `READY` nghĩa là dataset tồn tại, đã qua full remote audit/preflight
-  phù hợp với phase và wrapper đã pin exact SHA. Cả 21 tổ hợp
-  scenario/domain hiện đều ở trạng thái `READY`.
+  phù hợp với phase và wrapper đã pin exact SHA. Có 21 tổ hợp thuộc bảy
+  scenario Python S1–S7; cộng ba legacy L0 thành tám model family. Benchmark
+  báo theo nhóm CoT+A (L0/S1–S6) và ablation S6-vs-S7, không ranking lẫn nhau.
 
 Baseline cũ `L0-QG` (`Q + G -> CoT + Answer`) đã có ba adapter từ notebook và
 được giữ nguyên để benchmark; ma trận dưới đây là các scenario có Python
@@ -375,7 +376,11 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_cot_a/wiki/data_stats
 ```
 
-## 7. S7-PMIX-P80-5DOCS-A — Answer-only
+## 7. S7-PMIX-P80-5DOCS-A — Answer-only ablation
+
+Nhánh này vẫn nằm trong bảy training scenario và phải được train/infer. Kết quả
+được so trực tiếp với S6 CoT+A trên cùng P80/5DOCS input; metric CoT của S7 được
+đánh dấu `N/A`, không gộp S7 vào ranking CoT+A.
 
 Document intervention giữ nguyên S6: `80% G+D1+D2+D3+D4`,
 `20% D1+D2+D3+D4+D5`. S7 bỏ hoàn toàn cột/target CoT; training schema
