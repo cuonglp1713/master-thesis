@@ -10,3 +10,5 @@ __pycache__/
 running_scripts.txt
 data_cache/
 models/
+
+.ipynb_checkpoints/

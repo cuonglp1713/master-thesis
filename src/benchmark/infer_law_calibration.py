@@ -60,7 +60,7 @@ EXPECTED_LORA_ALPHA = 256
 DEFAULT_MAX_MODEL_LEN = 8_192
 DEFAULT_MAX_TOKENS = 1_024
 DEFAULT_MAX_NUM_SEQS = 8
-DEFAULT_GPU_MEMORY_UTILIZATION = 0.35
+DEFAULT_GPU_MEMORY_UTILIZATION = 0.9
 DEFAULT_SEED = 20_260_905
 
 LAW_INSTRUCTION_INTRO = (
@@ -228,7 +228,7 @@ def parse_args() -> argparse.Namespace:
         "--gpu-memory-utilization",
         type=float,
         default=DEFAULT_GPU_MEMORY_UTILIZATION,
-        help="Tỷ lệ VRAM vLLM được phép dùng; mặc định 0.35 cho H200.",
+        help="Tỷ lệ VRAM vLLM được phép dùng; mặc định 0.9 và cần điều chỉnh tùy vào server sử dụng.",
     )
     parser.add_argument("--tensor-parallel-size", type=int, default=1)
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
