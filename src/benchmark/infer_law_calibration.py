@@ -192,6 +192,7 @@ class ModelIdentity:
     checkpoint_role: str
     checkpoint_slug: str
     target_format: str
+    uses_lora: bool
 
 
 def parse_args() -> argparse.Namespace:
@@ -267,6 +268,17 @@ def stable_json_hash(value: Mapping) -> str:
 def parse_model_identity(model_id: str, expected_domain: str = "law") -> ModelIdentity:
     if not isinstance(model_id, str) or "/" not in model_id:
         raise ValueError("--model-id phải là Hugging Face repo dạng namespace/name.")
+    if model_id == BASE_MODEL_ID:
+        return ModelIdentity(
+            model_id=model_id,
+            domain=expected_domain,
+            scenario_id="B0-BASE",
+            scenario_slug="b0_base",
+            checkpoint_role="base-model",
+            checkpoint_slug="base",
+            target_format=COT_ANSWER_TARGET_FORMAT,
+            uses_lora=False,
+        )
     repo_name = model_id.rsplit("/", 1)[-1]
     domains = set(DOMAIN_MARKER.findall(repo_name))
     if len(domains) != 1:
@@ -309,6 +321,7 @@ def parse_model_identity(model_id: str, expected_domain: str = "law") -> ModelId
         checkpoint_role=checkpoint_role,
         checkpoint_slug=checkpoint_slug,
         target_format=target_format,
+        uses_lora=True,
     )
 
 
@@ -354,16 +367,26 @@ def validate_runtime_args(args: argparse.Namespace) -> None:
         )
 
 
-def resolve_and_validate_adapter(
+def resolve_and_validate_model(
     identity: ModelIdentity,
     requested_revision: str | None,
     token: str,
 ) -> tuple[str, dict]:
     api = HfApi(token=token)
-    info = api.model_info(repo_id=identity.model_id, revision=requested_revision)
+    requested = requested_revision
+    if not identity.uses_lora and requested is None:
+        requested = BASE_MODEL_REVISION
+    info = api.model_info(repo_id=identity.model_id, revision=requested)
     revision = info.sha
     if not re.fullmatch(r"[0-9a-f]{40}", revision or ""):
         raise ValueError("Không resolve được exact model commit SHA.")
+    if not identity.uses_lora:
+        if revision != BASE_MODEL_REVISION:
+            raise ValueError(
+                "B0 phải dùng đúng base revision đã khóa: "
+                f"{BASE_MODEL_REVISION}; nhận được {revision}."
+            )
+        return revision, {}
     config_path = hf_hub_download(
         repo_id=identity.model_id,
         filename="adapter_config.json",
@@ -534,6 +557,27 @@ def decoding_config(args: argparse.Namespace, eos_token_id: int) -> dict:
     }
 
 
+def vllm_engine_config(identity: ModelIdentity, args: argparse.Namespace) -> dict:
+    config = {
+        "model": BASE_MODEL_ID,
+        "revision": BASE_MODEL_REVISION,
+        "tokenizer": BASE_MODEL_ID,
+        "tokenizer_revision": BASE_MODEL_REVISION,
+        "dtype": "bfloat16",
+        "tensor_parallel_size": args.tensor_parallel_size,
+        "gpu_memory_utilization": args.gpu_memory_utilization,
+        "max_model_len": args.max_model_len,
+        "max_num_seqs": args.max_num_seqs,
+        "seed": args.seed,
+        "trust_remote_code": False,
+        "enable_lora": identity.uses_lora,
+        "enforce_eager": args.enforce_eager,
+    }
+    if identity.uses_lora:
+        config["max_lora_rank"] = EXPECTED_LORA_RANK
+    return config
+
+
 def run_vllm_generation(
     prompts: Sequence[str],
     identity: ModelIdentity,
@@ -554,34 +598,26 @@ def run_vllm_generation(
     if not torch.cuda.is_available():
         raise RuntimeError("vLLM inference cần CUDA GPU.")
 
-    adapter_path = snapshot_download(
-        repo_id=identity.model_id,
-        revision=model_revision,
-        token=token,
-        allow_patterns=[
-            "adapter_config.json",
-            "adapter_model*.safetensors",
-            "adapter_model*.bin",
-        ],
-    )
-    llm = LLM(
-        model=BASE_MODEL_ID,
-        revision=BASE_MODEL_REVISION,
-        tokenizer=BASE_MODEL_ID,
-        tokenizer_revision=BASE_MODEL_REVISION,
-        dtype="bfloat16",
-        tensor_parallel_size=args.tensor_parallel_size,
-        gpu_memory_utilization=args.gpu_memory_utilization,
-        max_model_len=args.max_model_len,
-        max_num_seqs=args.max_num_seqs,
-        seed=args.seed,
-        trust_remote_code=False,
-        enable_lora=True,
-        max_lora_rank=EXPECTED_LORA_RANK,
-        enforce_eager=args.enforce_eager,
-    )
+    adapter_path = None
+    if identity.uses_lora:
+        adapter_path = snapshot_download(
+            repo_id=identity.model_id,
+            revision=model_revision,
+            token=token,
+            allow_patterns=[
+                "adapter_config.json",
+                "adapter_model*.safetensors",
+                "adapter_model*.bin",
+            ],
+        )
+
+    llm = LLM(**vllm_engine_config(identity, args))
     config = decoding_config(args, eos_token_id)
     params = SamplingParams(**config)
+    if not identity.uses_lora:
+        return llm.generate(list(prompts), params, use_tqdm=True)
+
+    assert adapter_path is not None
     return llm.generate(
         list(prompts),
         params,
@@ -1043,6 +1079,7 @@ def build_manifest(
             "target_format": identity.target_format,
             "base_model_id": BASE_MODEL_ID,
             "base_model_revision": BASE_MODEL_REVISION,
+            "uses_lora": identity.uses_lora,
             "adapter_rank": adapter_config.get("r"),
             "adapter_alpha": adapter_config.get("lora_alpha"),
         },
@@ -1065,8 +1102,8 @@ def build_manifest(
             "gpu_memory_utilization": args.gpu_memory_utilization,
             "max_model_len": args.max_model_len,
             "max_num_seqs": args.max_num_seqs,
-            "enable_lora": True,
-            "max_lora_rank": EXPECTED_LORA_RANK,
+            "enable_lora": identity.uses_lora,
+            "max_lora_rank": EXPECTED_LORA_RANK if identity.uses_lora else None,
             "enforce_eager": args.enforce_eager,
         },
         "decoding": dict(decoding),
@@ -1204,7 +1241,7 @@ def main() -> None:
     if not token:
         raise ValueError("Cần HF_TOKEN để đọc private model/benchmark.")
 
-    model_revision, adapter_config = resolve_and_validate_adapter(
+    model_revision, adapter_config = resolve_and_validate_model(
         identity, args.model_revision, token
     )
     golden_cases = load_golden_calibration(args, token)

@@ -5,6 +5,8 @@ from datasets import Dataset, DatasetDict
 
 from src.benchmark.infer_law_calibration import (
     ANSWER_ONLY_TARGET_FORMAT,
+    BASE_MODEL_ID,
+    BASE_MODEL_REVISION,
     BENCHMARK_DATASET_ID,
     BENCHMARK_REVISION,
     BENCHMARK_VERSION,
@@ -22,6 +24,7 @@ from src.benchmark.infer_law_calibration import (
     validate_golden_calibration,
     validate_prediction_dataset,
     validate_warehouse_split,
+    vllm_engine_config,
 )
 
 
@@ -109,7 +112,12 @@ def runtime_args(**overrides):
     return SimpleNamespace(**values)
 
 
-def make_predictions(model_id=LAW_S2_LAST, size=3, answer_only=False):
+def make_predictions(
+    model_id=LAW_S2_LAST,
+    size=3,
+    answer_only=False,
+    model_revision=None,
+):
     cases = make_cases(size)
     identity = parse_model_identity(model_id)
     prompts = [
@@ -123,7 +131,7 @@ def make_predictions(model_id=LAW_S2_LAST, size=3, answer_only=False):
         [20] * size,
         fake_outputs(prompts, answer_only=answer_only),
         identity,
-        MODEL_REVISION,
+        model_revision or (BASE_MODEL_REVISION if model_id == BASE_MODEL_ID else MODEL_REVISION),
         BENCHMARK_REVISION,
         decoding,
         "test-vllm",
@@ -142,10 +150,40 @@ class InferLawCalibrationTest(unittest.TestCase):
         answer_only = parse_model_identity(LAW_S7_BEST)
         self.assertEqual(answer_only.scenario_id, "S7-PMIX-P80-5DOCS-A")
         self.assertEqual(answer_only.target_format, ANSWER_ONLY_TARGET_FORMAT)
+
+        base = parse_model_identity(BASE_MODEL_ID)
+        self.assertEqual(base.scenario_id, "B0-BASE")
+        self.assertEqual(base.checkpoint_role, "base-model")
+        self.assertEqual(base.target_format, COT_ANSWER_TARGET_FORMAT)
+        self.assertFalse(base.uses_lora)
         with self.assertRaisesRegex(ValueError, "Domain mismatch"):
             parse_model_identity(MEDICAL_S2_LAST, expected_domain="law")
         with self.assertRaisesRegex(ValueError, "hậu tố"):
             parse_model_identity(LAW_S2_LAST.removesuffix("-last-full-epoch"))
+
+    def test_base_engine_disables_lora_but_adapter_engine_keeps_it(self):
+        args = runtime_args(enforce_eager=False)
+        base_config = vllm_engine_config(parse_model_identity(BASE_MODEL_ID), args)
+        self.assertFalse(base_config["enable_lora"])
+        self.assertNotIn("max_lora_rank", base_config)
+        self.assertEqual(base_config["revision"], BASE_MODEL_REVISION)
+
+        adapter_config = vllm_engine_config(parse_model_identity(LAW_S2_LAST), args)
+        self.assertTrue(adapter_config["enable_lora"])
+        self.assertEqual(adapter_config["max_lora_rank"], 64)
+
+    def test_base_predictions_share_long_schema_with_adapters(self):
+        _, _, _, _, base_predictions = make_predictions(
+            model_id=BASE_MODEL_ID,
+            size=3,
+        )
+        _, _, _, _, adapter_predictions = make_predictions(size=3)
+        merged, _ = merge_prediction_datasets(base_predictions, adapter_predictions)
+        audit = validate_warehouse_split(merged, make_cases())
+        self.assertEqual(
+            audit["rows_by_model_key"],
+            {"b0_base:base": 3, "s2_p80d3:last": 3},
+        )
 
     def test_prompt_reuses_training_contract_without_reference_leakage(self):
         cot_prompt = build_prompt(

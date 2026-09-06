@@ -12,7 +12,8 @@ trực tiếp của người dùng, training queue hiện đã đi tới
 `S5-P100-5DOCS/WIKI`; LAW và MEDICAL của S5 đã chạy trước đó nhưng screenshot,
 Hub revision và smoke-load artifact chưa được đồng bộ vào repo. Các run vẫn
 tuân theo chiến lược depth-first để mở scenario, sau đó chạy bù replication
-MEDICAL/WIKI. Benchmark split v1 đã freeze nhưng benchmark model chưa bắt đầu.
+MEDICAL/WIKI. Benchmark split v1 đã freeze; LAW calibration đã bắt đầu với
+200/200 prediction của L0 legacy, còn final test vẫn sealed.
 Từ 05/09/2026 không mở thêm training scenario; phase ưu tiên chuyển sang
 [kế hoạch benchmark 7 kịch bản](KE_HOACH_BENCHMARK_7_KICH_BAN_RAFT_VI.md).
 Golden benchmark thống nhất đã được push tại

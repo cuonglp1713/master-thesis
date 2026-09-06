@@ -1,6 +1,6 @@
 # Lệnh chạy LAW calibration inference bằng vLLM
 
-Cập nhật: 05/09/2026.
+Cập nhật: 06/09/2026.
 
 Phase hiện tại chạy `law_calibration` trên controlled view `V1-G`, tức
 `question + golden_context`. Đây là calibration pilot, chưa phải benchmark
@@ -46,6 +46,20 @@ Hugging Face, không phải branch `main`. Có hai cách:
 Nếu đã bắt đầu thu prediction chính thức, nên ghi lại SHA mà preflight in ra và
 dùng lại đúng SHA đó cho các lần resume.
 
+### Base model B0 đã khóa
+
+Ngoài L0 và S1–S7, script nhận trực tiếp pretrained base dùng để tạo các LoRA:
+
+```text
+model_id       = meta-llama/Llama-3.1-8B
+model_revision = d04e592bb4f6aa9cfee91e2e20afa771667e1d4b
+model_key      = b0_base:base
+```
+
+B0 dùng cùng prompt `Q + G`, cùng decoding và cùng 200 benchmark IDs nhưng
+khởi tạo vLLM với `enable_lora=False`; không download adapter và không tạo
+`LoRARequest`.
+
 ## 3. CPU preflight trước GPU
 
 ```bash
@@ -75,6 +89,17 @@ vào private warehouse. Khi chạy lại lệnh full bên dưới, script load w
 bỏ qua 10 row đã hoàn tất và chỉ infer 190 row còn lại.
 
 ## 5. Chạy đủ calibration hoặc resume
+
+Chạy pretrained base B0:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python src/benchmark/infer_law_calibration.py \
+  --model-id meta-llama/Llama-3.1-8B \
+  --model-revision d04e592bb4f6aa9cfee91e2e20afa771667e1d4b \
+  --push-to-hub
+```
+
+Chạy một LoRA adapter:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python src/benchmark/infer_law_calibration.py \
@@ -110,10 +135,11 @@ HEAD tối đa ba lần, nhưng flow vận hành chuẩn vẫn là single writer
 - vLLM offline `LLM.generate` + `LoRARequest`.
 - Base BF16:
   `meta-llama/Llama-3.1-8B@d04e592bb4f6aa9cfee91e2e20afa771667e1d4b`.
-- Adapter LoRA r64; `enable_lora=True`, `max_lora_rank=64`.
+- B0 base: `enable_lora=False`. Các adapter: `enable_lora=True`,
+  `max_lora_rank=64`.
 - Greedy: `temperature=0`, `top_p=1`, `max_tokens=1024`, seed `20260905`.
 - `max_model_len=8192`, `max_num_seqs=8`, tensor parallel 1.
-- `gpu_memory_utilization=0.35`; có thể chỉnh tham số memory/concurrency theo
+- `gpu_memory_utilization=0.9`; có thể chỉnh tham số memory/concurrency theo
   server vì chúng không đổi nội dung decoding.
 - Không truncate context. Row vượt token budget sẽ fail.
 - Training dùng right padding; inference tokenizer audit dùng left padding,
@@ -153,3 +179,29 @@ assert len(joined) == 200
 
 S7 Answer-only vẫn ghi cùng schema; `parsed_reasoning=None`. Schema đã được
 khóa tường minh nên có thể concat với các scenario CoT+A mà không lỗi Arrow.
+
+## 8. Backfill manifest L0 đời cũ
+
+Run L0 đầu tiên được tạo trước khi manifest có trường `uses_lora`. Prediction
+rows không sai và không cần inference lại; chỉ cần vá đúng JSON manifest của
+`l0_qg:legacy` để metadata đồng nhất với B0 và các run mới.
+
+Dry-run mặc định:
+
+```bash
+python src/benchmark/backfill_l0_legacy_manifest.py \
+  --revision b0ec893979cb8ed979fee6a97b05332ba526d28a
+```
+
+Nếu preflight báo `changed=True`, áp dụng bản vá:
+
+```bash
+python src/benchmark/backfill_l0_legacy_manifest.py \
+  --revision b0ec893979cb8ed979fee6a97b05332ba526d28a \
+  --push-to-hub
+```
+
+Script yêu cầu `HF_TOKEN`, kiểm tra đúng 200 row L0 cùng một run/model
+revision, `r=64`, `alpha=256` và HEAD không đổi trước khi upload. Nó chỉ thay
+manifest bằng cách thêm `"uses_lora": true`; file parquet prediction không bị
+ghi lại.

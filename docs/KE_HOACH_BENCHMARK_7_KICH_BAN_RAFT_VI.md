@@ -1,17 +1,56 @@
-# Kế hoạch benchmark 7 kịch bản huấn luyện RAFT/RAG + baseline L0
+# Kế hoạch benchmark 7 kịch bản RAFT/RAG + L0 + pretrained base B0
 
 **Ngày chốt thiết kế:** 05/09/2026  
 **Phạm vi:** LAW, MEDICAL, WIKI  
 **Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)  
-**Trạng thái:** thiết kế benchmark; chưa chạy generation hoặc chấm final test
+**Trạng thái:** LAW calibration đã có 2.000 predictions cho B0, L0 và
+best/last của S1–S4; hard-metric script v1 đã full dry-run PASS, chưa push
+score warehouse và chưa chấm final test
+
+## 0. Giải thích ngắn các khái niệm dễ nhầm
+
+### Rubric là gì?
+
+Rubric là **bộ quy tắc chấm điểm** được đưa cho người chấm hoặc LLM judge. Nó
+không phải model, không phải điểm và cũng không phải riêng một câu prompt.
+Rubric quy định rõ:
+
+- judge được nhìn thấy những field nào: question, golden context, reference
+  answer và candidate answer;
+- chấm những chiều nào, ví dụ correctness, completeness và context support;
+- thế nào là 0, 1, 2, 3, 4 hoặc 5 điểm ở từng chiều;
+- khi nào một metric là `N/A`, ví dụ reasoning của model Answer-only;
+- lỗi phủ định, số, đơn vị, mã điều luật hoặc lời khuyên y tế được xử lý ra sao;
+- JSON output bắt buộc và các error tag hợp lệ.
+
+“Khóa rubric” hay “freeze rubric” nghĩa là sau khi thử và hiệu chỉnh trên
+calibration set, ta gán version/hash cho rubric và **không sửa nó sau khi đã
+nhìn thấy final-test score**. Nếu thực sự cần thay đổi thì tạo `rubric_v2`,
+không âm thầm sửa `rubric_v1`. Việc này ngăn thay tiêu chuẩn chấm để ưu ái một
+model. Hiện tại rubric tiếng Việt mới là bản thiết kế, **chưa freeze**.
+
+### Hard metrics và LLM judge có phải một lần chạy không?
+
+Không. Chúng dùng cùng `benchmark_id`/`prediction_id`, nhưng là hai scoring job
+độc lập:
+
+1. hard metrics chạy local, không gọi API và có thể thực hiện ngay;
+2. LLM judge chỉ chạy sau khi đã chọn framework/provider/model, thử prompt trên
+   calibration, đo độ ổn định và freeze rubric;
+3. cuối cùng join hai lớp điểm bằng `prediction_id` để phân tích chung.
+
+Không có judge score thì để **chưa có row/pending**, tuyệt đối không điền 0.
+Điểm 0 có nghĩa model thực sự bị judge chấm 0, khác hoàn toàn với chưa chấm.
 
 ## 1. Quyết định ở mức luận văn
 
 Phase fine-tuning dừng ở đúng bảy kịch bản Python S1–S7; L0 là baseline legacy
-được giữ lại, nên prediction registry có tổng cộng tám model family:
+được giữ lại. Pretrained base B0 không phải kịch bản huấn luyện mới nhưng là
+đối chứng bắt buộc, nên prediction registry có tổng cộng chín model family:
 
 | ID | Kịch bản huấn luyện | Vai trò trong benchmark |
 |---|---|---|
+| `B0-BASE` | Không fine-tune: exact Llama 3.1 8B base | Pretrained floor; không LoRA |
 | `L0-QG` | `Q + G -> CoT + Answer` | Baseline không có distractor |
 | `S1-P100-3DOCS` | `Q + G + D1 + D2 -> CoT + Answer` | P100, ba document |
 | `S2-P80-3DOCS` | 80% có G, 20% không G, ba document | RAFT PMIX mặc định đầu tiên |
@@ -21,11 +60,12 @@ Phase fine-tuning dừng ở đúng bảy kịch bản Python S1–S7; L0 là ba
 | `S6-P80-5DOCS` | 80% có G, 20% không G, năm document | Kiểm tra P80 khi tăng số document |
 | `S7-P80-5DOCS-A` | Cùng document intervention với S6, target chỉ có Answer | Ablation ảnh hưởng của CoT |
 
-`S7-P80-5DOCS-A` vẫn phải được train/infer và có prediction slot như các
+`S7-P80-5DOCS-A` vẫn phải được train/infer và có prediction rows như các
 kịch bản khác. Tuy nhiên không gộp S7 vào mọi bảng CoT+A: benchmark được chia
 thành hai nhóm so sánh đã đăng ký trước:
 
-1. **Nhóm hiệu quả RAFT CoT+A:** L0 và S1–S6; so P, số document và distractor.
+1. **Nhóm hiệu quả CoT+A:** B0, L0 và S1–S6; B0→L0 đo tác động domain SFT,
+   còn L0→S1–S6 là đối chứng chính để quy tác động cho distractor/RAFT recipe.
 2. **Nhóm ablation CoT:** S6 CoT+A so trực tiếp S7 Answer-only trên cùng input
    P80/5DOCS. Chỉ so final-answer correctness/grounding/robustness; các metric
    về chất lượng CoT của S7 là `N/A`.
@@ -33,15 +73,16 @@ thành hai nhóm so sánh đã đăng ký trước:
 Không mở thêm training scenario ngoài S1–S7.
 
 Mục tiêu benchmark không phải tìm một model có `eval_loss` thấp nhất. Mục tiêu
-là trả lời sáu câu hỏi nghiên cứu:
+là trả lời bảy câu hỏi nghiên cứu:
 
-1. Huấn luyện với hard distractor có tốt hơn Q+G baseline không?
-2. Với ba document, P100/P80/P60/P40 khác nhau thế nào?
-3. Tăng từ ba lên năm document có làm model bền nhiễu hơn không?
-4. Model train với một số document cố định tổng quát sang top-k retrieval khác
+1. Domain SFT Q+G cải thiện thế nào so với pretrained base?
+2. Huấn luyện với hard distractor có tốt hơn Q+G baseline không?
+3. Với ba document, P100/P80/P60/P40 khác nhau thế nào?
+4. Tăng từ ba lên năm document có làm model bền nhiễu hơn không?
+5. Model train với một số document cố định tổng quát sang top-k retrieval khác
    thế nào?
-5. `best-eval-loss` và `last-full-epoch` có cho kết luận giống nhau không?
-6. Với cùng P80/5DOCS, bỏ CoT target ảnh hưởng thế nào đến final answer?
+6. `best-eval-loss` và `last-full-epoch` có cho kết luận giống nhau không?
+7. Với cùng P80/5DOCS, bỏ CoT target ảnh hưởng thế nào đến final answer?
 
 Không tạo một weighted overall score tùy ý để chọn winner. Correctness,
 grounding và robustness được báo thành các trục riêng.
@@ -103,7 +144,7 @@ và pin exact revision:
 
 Mỗi row đã có `benchmark_id`, `source_row_id`, domain, question, golden context,
 reference CoT, reference answer và fingerprint. Đây chính là bộ gold dùng xuyên
-suốt cả tám model family. Không lấy test từ dataset scenario `*_bge_m3`, không chọn lại
+suốt cả chín model family. Không lấy test từ dataset scenario `*_bge_m3`, không chọn lại
 sample theo kết quả model và không thay membership sau khi xem output.
 
 ### 3.1. Chia calibration/final
@@ -143,8 +184,9 @@ uv run --frozen python src/benchmark/build_golden_benchmark.py --push-to-hub
 
 ### 3.3. LAW calibration inference pilot
 
-Script `src/benchmark/infer_law_calibration.py` chạy một exact LAW adapter mỗi
-lần trên `law_calibration[V1-G]`. Output được upsert theo row vào split
+Script `src/benchmark/infer_law_calibration.py` chạy một exact model mỗi lần
+trên `law_calibration[V1-G]`: pretrained B0 không LoRA hoặc một LAW adapter.
+Output được upsert theo row vào split
 `law_calibration` của warehouse long-format duy nhất
 `strongpear/vi_raft_predictions_v1`, không tạo một repo cho mỗi model. Một
 model/checkpoint đủ calibration đóng góp 200 row; model tiếp theo thêm row mới,
@@ -154,6 +196,12 @@ biệt prompt CoT+A với Answer-only S7, từ chối cross-domain model, pin mo
 revision, không truncate prompt và lưu raw output + parsed answer + toàn bộ
 provenance. Lệnh cụ thể nằm tại
 `docs/LENH_CHAY_INFERENCE_BENCHMARK_RAFT.md`.
+
+Audit tại warehouse revision
+`b0ec893979cb8ed979fee6a97b05332ba526d28a` đã PASS: 10 model key, mỗi key
+đủ 200 benchmark ID, không duplicate và cả 10 exact model revision đều resolve
+được trên Hub. Các prediction này là calibration artifact để phát triển metric
+và rubric, không phải số liệu headline của final test.
 
 ### 3.2. Gold quality gate trước generation
 
@@ -234,7 +282,8 @@ Mỗi candidate bắt buộc có:
 - smoke-load status.
 
 Không infer từ mutable `main`. Candidate chưa có exact revision giữ trạng thái
-`artifact_pending` và prediction slot để null.
+`artifact_pending` trong registry; prediction warehouse chưa tạo row cho
+candidate đó.
 
 ### 5.2. Best so với last
 
@@ -249,9 +298,10 @@ Không infer từ mutable `main`. Candidate chưa có exact revision giữ trạ
 - L0 legacy chỉ có một adapter/domain thì dùng role `legacy-final`, không giả
   tạo best/last.
 
-Một exact base + RAG có thể được chạy như non-trained anchor nếu thời gian còn,
-nhưng không tính thành training scenario thứ tám. Không huấn luyện DSF mới chỉ để bắt
-chước toàn bộ baseline của RAFT gốc; ghi đây là khác biệt phạm vi.
+Exact pretrained base B0 là non-trained anchor bắt buộc trên các controlled
+views; không tính thành training scenario thứ tám. Base + end-to-end retrieved
+RAG cũng chạy khi triển khai retrieval views. Không huấn luyện DSF mới chỉ để
+bắt chước toàn bộ baseline của RAFT gốc; ghi đây là khác biệt phạm vi.
 
 ## 6. Inference protocol
 
@@ -262,7 +312,7 @@ Tạo một prompt inference versioned dùng chung:
 - domain instruction tương ứng LAW/MEDICAL/WIKI;
 - document markers và thứ tự rõ ràng;
 - không chứa reference answer hoặc reference CoT;
-- yêu cầu format `Suy luận:` + `Câu trả lời:` cho L0/S1–S6 và chỉ
+- yêu cầu format `Suy luận:` + `Câu trả lời:` cho B0/L0/S1–S6 và chỉ
   `Câu trả lời:` cho S7 Answer-only;
 - không tiết lộ scenario, checkpoint role hoặc model repo;
 - cùng context/token budget trong từng view.
@@ -296,74 +346,93 @@ Lưu cả `raw_output`, `parsed_reasoning` và `parsed_answer`:
 5. parser unit test bằng output tốt, thiếu marker, lặp marker, truncated và text
    chứa chính chuỗi marker trong reasoning.
 
-## 7. Một Hugging Face benchmark warehouse chung
+## 7. Các Hugging Face warehouse thực tế
 
-Không nên tạo một cột text riêng cho từng model. Với 7 scenario, 2 checkpoint
-role và nhiều view, wide schema sẽ rất rộng, khó resume và phải rewrite toàn bộ
-dataset khi thêm một output. Dùng một private Hub repo chung, nhưng lưu dạng
-long-format với ba config logic:
+Không tạo một cột riêng cho từng model. Mọi artifact đều ở long-format và nối
+với nhau bằng ID. Kiến trúc đã chốt gồm ba repo, không còn dùng tên dự kiến cũ
+`vi_raft_7scenario_benchmark_v1`:
 
-```text
-strongpear/vi_raft_7scenario_benchmark_v1
-  cases
-  predictions
-  judge_scores
-```
+| Vai trò | Dataset | Nội dung |
+|---|---|---|
+| Gold | `strongpear/vi_raft_golden_benchmark_v1` | Q, G, reference CoT/answer; 200 calibration + 800 final/domain |
+| Prediction | `strongpear/vi_raft_predictions_v1` | Một row cho một model trả lời một benchmark case; không copy gold |
+| Score | `strongpear/vi_raft_scores_v1` | Hard-metric rows và LLM-judge rows, cùng join về prediction |
 
-### 7.1. `cases`
+### 7.1. Golden và prediction đã có
 
-Một row cho `(benchmark_id, view_id)`:
+Golden join key là `benchmark_id`. Prediction join key chính là `prediction_id`;
+mỗi prediction cũng giữ `benchmark_id`, `model_key`, exact model revision,
+protocol hash và output hash.
 
-```text
-benchmark_id, source_row_id, domain, subset(calibration/final),
-question, golden_context, reference_answer, reference_cot,
-answer_type, view_id, documents[], document_ids[], retrieval_scores[],
-has_exact_gold, gold_rank, gold_position, context_sufficient,
-canonical_revision, retriever_revision, view_hash
-```
+LAW calibration hiện có 2.000 row ở prediction warehouse: 10 model key × 200
+case. Model chưa inference thì chưa có row; không tạo output giả `None`. Khi
+model hoàn tất, script upsert thêm row và không sửa output của model khác.
 
-### 7.2. `predictions`
+### 7.2. Score warehouse sẽ lưu gì?
 
-Tạo trước mọi slot dự kiến cho `(benchmark_id, view_id, candidate_id)`. Candidate
-chưa sẵn sàng vẫn có row với:
+`strongpear/vi_raft_scores_v1` là **kho kết quả chấm**, không chứa một điểm tổng
+duy nhất. Để hard và judge có schema riêng nhưng vẫn ở cùng repo, dataset dùng
+hai Hugging Face config logic:
 
 ```text
-generation_status = "pending"
-raw_output = null
-parsed_answer = null
-parsed_reasoning = null
+config="hard":  law_calibration, law_final, medical_calibration, ...
+config="judge": law_calibration, law_final, medical_calibration, ...
 ```
 
-Khi infer xong chỉ materialize/push revision mới sau khi uniqueness/checksum
-pass. Key duy nhất:
+Ví dụ cách load sau này:
+
+```python
+hard = load_dataset("strongpear/vi_raft_scores_v1", "hard", split="law_calibration")
+judge = load_dataset("strongpear/vi_raft_scores_v1", "judge", split="law_calibration")
+```
+
+Hai loại row đều trỏ tới cùng `prediction_id`, nên có thể join lại mà không
+chạy cùng lúc.
+
+Một row hard-metric dự kiến:
 
 ```text
-(benchmark_id, view_id, scenario_id, domain, checkpoint_role,
- model_revision, inference_protocol_hash, generation_seed)
+prediction_id, benchmark_id, model_key,
+hard_metric_protocol, normalized_em, token_f1, rouge_l, chrf,
+bertscore_f1, format_ok, numeric_match, citation_match,
+metric_status, metric_error, created_at
 ```
 
-Các field còn lại gồm runtime, token count, decoding config, parser status,
-error type và output hash. Thiết kế này đáp ứng yêu cầu nhìn thấy kịch bản chưa
-sẵn sàng dưới dạng null nhưng không cần hàng chục model-specific columns.
-
-### 7.3. `judge_scores`
-
-Một row cho một prediction và một judge run:
+Một row LLM-judge dự kiến:
 
 ```text
-prediction_key, judge_model, judge_model_revision, judge_prompt_hash,
-rubric_version, correctness, completeness, relevance,
-context_support, context_support_applicable, distractor_resistance,
-domain_risk, error_tags[], short_reason, raw_judge_json,
-retry_count, latency, input_tokens, output_tokens, api_cost, score_status
+judge_score_id, prediction_id, benchmark_id, model_key,
+rubric_version, judge_provider, judge_framework, judge_model,
+judge_model_version, judge_prompt_hash,
+correctness, completeness, relevance, context_support,
+context_support_applicable, reasoning_evidence_alignment,
+reasoning_applicable, domain_risk, critical_error, error_tags[],
+short_reason, raw_judge_json, retry_count, token_usage, api_cost,
+judge_status, created_at
 ```
 
-Từ long-format có thể export một wide CSV/Parquet cho luận văn với các cột
-scenario nếu cần xem thủ công. Wide export không phải source of truth.
+Ở hard config, các metric không áp dụng cho answer type phải là `null` kèm cờ
+applicable, không ép thành 0. Ở judge config, một prediction chưa được LLM chấm
+thì chưa có completed row. Các lần chấm lặp/secondary judge có
+`judge_score_id` khác nhau và không ghi đè primary judge.
 
-Mỗi lần push phải pin revision. Không đọc mutable HEAD để sinh bảng cuối.
+Từ hai config có thể export wide CSV/Parquet cho luận văn. Wide export chỉ là
+bảng trình bày, không phải source of truth. Mỗi lần tạo bảng cuối phải pin exact
+revision của cả gold, predictions và scores, không đọc mutable `main`.
 
 ## 8. Metric stack
+
+Metric stack có hai tầng bổ sung cho nhau, không thay thế nhau:
+
+| Tầng | Có gọi LLM/API? | Chạy khi nào? | Vai trò |
+|---|---:|---|---|
+| Hard metrics | Không | Ngay khi có prediction | Rẻ, deterministic, tái tạo được; metric phụ trợ và bắt lỗi |
+| LLM-as-a-judge | Có, trừ khi dùng judge local | Sau khi rubric/model judge được freeze | Metric ngữ nghĩa chính cho câu trả lời mở |
+
+Hard metrics hoàn thành trước không có nghĩa LLM score cũng đã có. Chúng là hai
+job resume/upsert riêng trong cùng score repo. Chỉ ở bước aggregate mới join
+hai kết quả để tạo bảng so sánh. Prompt judge được sinh ra ở phase calibration;
+chỉ response JSON hợp lệ từ model judge mới được tính là judge score.
 
 ### 8.1. Metric cứng — chạy trên toàn bộ output
 
@@ -417,6 +486,11 @@ Một API call pointwise trả strict JSON và chấm đồng thời các chiề
 | `context_support` | Các factual claim có được visible context hỗ trợ không |
 | `distractor_resistance` | Không lấy fact sai/không liên quan từ distractor |
 | `domain_risk` | LAW: citation/quy phạm; MEDICAL: unsupported/unsafe advice; WIKI: entity/date disambiguation |
+
+`distractor_resistance` không áp dụng cho view `V1-G` hiện tại vì input không có
+distractor. Nó chỉ có điểm khi chấm các view có document nhiễu như `V3-G2H`,
+`V5-G4H`, `R3/R5` hoặc được tính chắc chắn hơn bằng paired delta ở Section 8.5.
+Tương tự, `reasoning_evidence_alignment` là `N/A` cho S7 Answer-only.
 
 Mỗi score có anchor cụ thể:
 
@@ -477,7 +551,37 @@ Báo thêm:
 
 ## 9. Judge prompt tiếng Việt
 
-### 9.1. Input judge
+### 9.1. Những gì đã và chưa quyết định
+
+Đã quyết định:
+
+- dùng pointwise rubric tiếng Việt, output JSON có nhiều chiều 0–5;
+- judge không thấy tên model/scenario;
+- correctness và grounding là hai khái niệm riêng;
+- calibration trước, final sau;
+- lưu raw judge response, prompt hash, model/version, token và cost;
+- không dùng điểm LLM nếu API chỉ mới được gọi nhưng JSON chưa validate.
+
+Chưa quyết định và phải thảo luận trước khi viết API runner chính thức:
+
+| Quyết định mở | Các lựa chọn cần thử | Tiêu chí chốt |
+|---|---|---|
+| Framework | runner Python mỏng; DeepEval; RAGAS | Dễ custom rubric tiếng Việt, strict JSON, resume/cache, ít magic |
+| Nơi chạy judge | API thương mại hoặc model open-source chạy local/vLLM | Chất lượng tiếng Việt, chi phí, tốc độ, quyền riêng tư |
+| Judge model | Chưa chọn | Khác candidate model, hỗ trợ structured output, có model/version truy vết được |
+| Human calibration size | Chưa khóa | Đủ LAW/MEDICAL/WIKI và answer type nhưng phù hợp nhân lực |
+| Ngân sách API | Chưa khóa | Đo bằng pilot trước, không ước lượng cảm tính |
+
+Khuyến nghị kỹ thuật ban đầu là một runner Python mỏng với adapter cho provider,
+còn rubric/schema/validation do dự án tự quản lý. DeepEval và RAGAS được dùng
+làm tài liệu thiết kế hoặc đối chiếu, không mặc định đưa cả framework vào
+pipeline. Đây mới là khuyến nghị, **chưa phải quyết định cuối**.
+
+Không hard-code API key trong code hoặc Hub dataset. Key chỉ đọc từ environment.
+Khi chọn dịch vụ cụ thể phải pin model/version nếu provider hỗ trợ và ghi rõ
+provider không cung cấp immutable revision nếu đó là giới hạn thực tế.
+
+### 9.2. Input judge
 
 Judge thấy:
 
@@ -491,7 +595,7 @@ Judge thấy:
 Judge không thấy model/scenario/checkpoint name, training P hoặc W&B information.
 Thứ tự candidate không tồn tại trong pointwise prompt.
 
-### 9.2. Instruction bắt buộc
+### 9.3. Instruction bắt buộc
 
 - Chấm theo nghĩa tiếng Việt, không theo overlap từ.
 - Không ưu tiên câu dài hoặc văn phong tự tin.
@@ -524,7 +628,7 @@ Skeleton output sau calibration:
 
 Các số `0` trong skeleton chỉ là placeholder schema, không phải default score.
 
-### 9.3. Giảm bias và nondeterminism
+### 9.4. Giảm bias và nondeterminism
 
 - pin exact judge model/version và rubric hash;
 - temperature 0 hoặc deterministic setting nếu API hỗ trợ;
@@ -543,6 +647,15 @@ bộ pointwise score.
 ## 10. Human calibration
 
 LLM judge không được dùng làm ground truth nếu chưa calibrate trên tiếng Việt.
+Calibration không phải huấn luyện lại candidate model. Đây là quá trình kiểm
+tra xem rubric/judge có cho điểm hợp lý và ổn định hay không:
+
+1. con người dùng draft rubric chấm một subset đã chọn trước;
+2. LLM judge chấm đúng subset đó, blind model identity;
+3. so agreement, đọc disagreement và sửa anchor/prompt nếu cần;
+4. freeze rubric/model/version;
+5. chạy lại primary judge bằng bản đã freeze. Các điểm từ draft pilot không
+   trộn vào kết quả chính thức.
 
 Minimum plan:
 
@@ -594,18 +707,18 @@ CI và tỷ lệ `correctness >= 4`.
 
 ## 12. Khối lượng chạy đề xuất
 
-Giả sử L0 có một artifact và S1–S7 có best/last, mỗi domain có 15 candidate
-artifact. Báo kết quả theo hai nhóm đã định nghĩa ở Section 1, không tạo một
-ranking chung đánh đồng CoT+A với Answer-only.
+Mỗi domain có 16 candidate output: B0, L0 và best/last của S1–S7. Báo kết quả
+theo hai nhóm đã định nghĩa ở Section 1, không tạo một ranking chung đánh đồng
+CoT+A với Answer-only.
 
 ### Tier A — bắt buộc
 
-- Core `R3/R5`, 800 final rows/domain, tất cả artifact: khoảng 72.000 outputs.
-- Controlled `V3/V5`, 800 final rows/domain, tám primary checkpoint: thêm
-  khoảng 38.400 outputs.
-- Metric cứng trên toàn bộ khoảng 110.400 Tier-A outputs.
-- LLM judge toàn bộ `last-full-epoch`/legacy trên R3/R5: 38.400 judge records.
-- LLM judge fixed 200-row subset cho `V3/V5`: 9.600 judge records.
+- Core `R3/R5`, 800 final rows/domain, tất cả artifact: khoảng 76.800 outputs.
+- Controlled `V3/V5`, 800 final rows/domain, chín primary model family: thêm
+  khoảng 43.200 outputs.
+- Metric cứng trên toàn bộ khoảng 120.000 Tier-A outputs.
+- LLM judge toàn bộ primary family trên R3/R5: 43.200 judge records.
+- LLM judge fixed 200-row subset cho `V3/V5`: 10.800 judge records.
 - LLM judge fixed 200-row subset cho best-eval-loss checkpoint sensitivity.
 
 ### Tier B — controlled diagnostics
@@ -626,10 +739,10 @@ và chi phí. Sau pilot phải chốt Tier A/B/C bằng budget, không căn cứ
 
 ### Phase E0 — scope/artifact freeze
 
-1. Freeze hai nhóm so sánh: L0/S1–S6 và S6-vs-S7.
-2. Lập registry exact revision cho 8 family × 3 domain.
+1. Freeze hai nhóm so sánh: B0/L0/S1–S6 và S6-vs-S7.
+2. Lập registry exact revision cho 9 family × 3 domain.
 3. Smoke-load từng adapter; kiểm tra tokenizer/base/LoRA compatibility.
-4. Đánh dấu slot chưa sẵn sàng là `artifact_pending`.
+4. Đánh dấu candidate chưa sẵn sàng là `artifact_pending` trong registry.
 
 **Exit:** không còn candidate đọc từ mutable HEAD.
 
@@ -656,38 +769,55 @@ thay membership.
 
 ### Phase E3 — prediction warehouse
 
-1. Preallocate mọi prediction slot với null output/status pending.
-2. Infer theo candidate/domain/view shard.
-3. Validate row count, unique key, parse/error rate và output hash.
-4. Merge/push exact revision sau mỗi candidate hoàn tất.
+1. Infer theo candidate/domain/view shard; candidate chưa chạy chưa có row.
+2. Validate row count, unique key, parse/error rate và output hash.
+3. Merge/upsert exact revision sau mỗi candidate hoàn tất.
+4. Theo dõi candidate còn thiếu trong registry/status table, không bằng row
+   prediction giả có output null.
 
-**Exit:** core Tier A không còn pending trừ artifact được khai báo thiếu.
+**Exit:** registry xác nhận mọi candidate Tier A đã có đủ completed prediction
+rows hoặc có lý do thiếu được khai báo rõ.
 
 ### Phase E4 — deterministic/semantic hard metrics
 
-1. Vietnamese normalization và answer-type metrics.
-2. Retrieval metrics và context-sufficiency labels.
-3. Robustness deltas/flip rates.
-4. Unit tests bằng hand-crafted Vietnamese cases.
+Đây là phase kế tiếp có thể triển khai ngay và **không gọi API**:
+
+1. chốt schema config `hard`, split `law_calibration` và hard-metric protocol;
+2. implement Vietnamese normalization và answer-type metrics;
+3. chạy metric cho toàn bộ prediction hiện có, mỗi prediction có một hard row;
+4. retrieval metrics và robustness deltas chỉ được thêm khi các view tương ứng
+   đã tồn tại;
+5. unit test bằng hand-crafted Vietnamese cases;
+6. push `strongpear/vi_raft_scores_v1` config `hard`, split `law_calibration`
+   và pin revision.
 
 **Exit:** mọi metric tái tạo được từ pinned cases/predictions revisions.
 
 ### Phase E5 — judge calibration/freeze
 
-1. Viết rubric/prompt JSON schema tiếng Việt.
-2. Human annotate calibration subset.
-3. Chạy judge repeated subset; đo agreement/stability.
-4. Sửa prompt/anchors trên calibration.
-5. Freeze judge model, prompt hash, retries và scoring rules.
+Phase này mới bắt đầu gọi LLM, theo thứ tự:
+
+1. thảo luận và chọn framework, provider/API hoặc local judge, model/version và
+   ngân sách; chưa chọn thì không chạy judge;
+2. viết draft rubric/prompt/JSON schema tiếng Việt;
+3. chọn fixed paired pilot subset, đề xuất 20 benchmark IDs × mọi model key;
+4. human annotate một audit subset bằng đúng draft rubric;
+5. gọi judge thật trên pilot, lưu response nhưng gắn `pilot/draft`, không coi là
+   score chính thức;
+6. chấm lặp fixed 10% để đo stability và so agreement với human;
+7. sửa prompt/anchors chỉ dựa trên calibration;
+8. freeze rubric version/hash, judge model/version, retry và scoring rules;
+9. chạy lại calibration bằng protocol đã freeze và ghi config `judge`, split
+   `law_calibration`.
 
 **Exit:** đạt agreement đã đăng ký hoặc hạ judge thành secondary metric.
 
 ### Phase E6 — final judging
 
-1. Chạy asynchronous/resumable judge trên Tier A.
+1. Chạy asynchronous/resumable judge đã freeze trên Tier A.
 2. Không gửi model identity.
 3. Validate JSON, score ranges, N/A logic và duplicate calls.
-4. Push `judge_scores` exact revision.
+4. Push các split `*_final` thuộc config `judge` và pin exact revision.
 
 **Exit:** 100% eligible primary outputs có valid score hoặc documented failure.
 
@@ -770,13 +900,14 @@ Luận văn phải phân biệt rõ:
 
 - [x] Scope freeze thành 7 training scenario S1–S7 + baseline L0; S7 thuộc
       nhóm ablation riêng, không bị loại khỏi inference.
-- [ ] 24 domain-model family artifact entries có exact provenance hoặc trạng thái
+- [ ] 27 domain-model family cells có exact provenance hoặc trạng thái
       thiếu rõ ràng.
-- [ ] Canonical 1.000 test/domain được stable split và checksum.
+- [x] Canonical 1.000 test/domain được stable split và checksum.
 - [ ] Gold/reference quality audit hoàn tất trước model generation.
 - [ ] Retrieval cache và evaluation views được pin.
 - [ ] Prompt/decoding/parser/protocol được freeze.
-- [ ] Prediction warehouse có pending/completed/error state và resume được.
+- [x] Prediction warehouse long-format có completed/error state và resume được;
+      model chưa chạy được biểu diễn bằng việc chưa có row, không dùng điểm giả.
 - [ ] Metric cứng chạy trên toàn bộ Tier A.
 - [ ] LLM judge rubric tiếng Việt được human-calibrate.
 - [ ] Final judge scores có prompt/model hash và raw audit JSON.
@@ -789,18 +920,39 @@ Luận văn phải phân biệt rõ:
 
 ## 17. Trình tự bắt đầu ngay
 
-Không bắt đầu bằng API judge. Trình tự đúng là:
+Trạng thái tại 06/09/2026:
 
-1. artifact registry và smoke-load;
-2. build/freeze cases + retrieval views;
-3. prompt/parser/generator smoke;
-4. sinh prediction dataset chung;
-5. hard metrics;
-6. human + judge calibration;
-7. API judge final;
-8. statistics và report.
+1. golden benchmark 200 calibration/800 final mỗi domain đã được tạo và pin;
+2. LAW `V1-G` generator/warehouse đã hoạt động;
+3. LAW calibration có 2.000 prediction rows cho B0, L0 và best/last S1–S4;
+4. S5–S7 LAW và các domain/model còn lại được append khi artifact sẵn sàng;
+5. hard-metric scorer v1 đã PASS 2.000/2.000 LAW calibration rows; local
+   parquet đã được audit và score warehouse `vi_raft_scores_v1` là nguồn cho
+   EDA, exact output SHA phải được giữ trong manifest;
+6. chưa chọn judge framework/provider/model, chưa gọi API judge và chưa có LLM
+   score chính thức;
+7. final 800 row/domain vẫn sealed.
 
-Bước coding đang thực hiện là **Phase E1a**: golden benchmark 200/800 đã có
-script và full-data preflight; tiếp theo push/pin exact Hub revision rồi mới
-thực hiện gold quality audit và retrieval views. Artifact registry tám family
-được hoàn tất song song khi các training run còn lại có revision.
+Trình tự coding tiếp theo:
+
+1. pin exact SHA của config `hard`, split `law_calibration`, rồi chạy EDA hard
+   metrics và review toàn bộ figure/CSV;
+2. append/recompute hard metrics khi LAW S5–S7 predictions sẵn sàng;
+3. thảo luận/chọn framework + API/local judge + exact model/version + budget;
+4. viết draft rubric/prompt/JSON schema;
+5. human + LLM pilot trên fixed calibration subset;
+6. freeze rubric/judge protocol rồi mới tạo official judge scores;
+7. tiếp tục append prediction và score theo đúng protocol;
+8. chỉ mở final sau khi các protocol trên đã khóa.
+
+E4 implementation và full dry-run đã hoàn tất; còn bước push/pin output. Việc
+thiết kế E5 có thể làm song song, nhưng không được gọi API hàng loạt trước quyết
+định framework/provider/model ở bước 3. Lệnh E4 cụ thể nằm trong
+`docs/LENH_CHAY_HARD_METRICS_BENCHMARK_RAFT.md`.
+
+EDA hard metrics đã có script `src/benchmark/eda_hard_metrics.py`. Script đọc
+score warehouse theo exact revision, xuất PNG/PDF/CSV/manifest, dùng B0 làm mốc
+so sánh và tự skip các ablation chưa đủ model/view. Lệnh chạy và hợp đồng diễn
+giải nằm trong `docs/LENH_CHAY_EDA_HARD_METRICS_RAFT.md`. Figure P-sweep hiện
+tương ứng RAFT Figure 5; Figure 6 về test-time Top-k chỉ được tạo sau khi có ít
+nhất hai evaluation view, không nội suy từ `V1-G` duy nhất.
