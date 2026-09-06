@@ -260,29 +260,32 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/law/data_stats
 ```
 
-#### Resume riêng run LAW bị ngắt tại `checkpoint-20000`
+#### Resume lần ba run LAW bị ngắt tại `checkpoint-21500`
 
 Chỉ dùng entrypoint này cho đúng run S5 LAW có lịch `22.250` optimizer step và
 rolling checkpoint tại
-`models/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-LAW-Instruct/checkpoint-20000`.
+`models/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-LAW-Instruct/checkpoint-21500`.
 Script audit `trainer_state.json`, adapter, optimizer, scheduler, RNG và
 `training_args.bin`; tự tính lại `MAX_LENGTH` từ exact dataset revision ở trên;
-giữ `ignore_data_skip=False`; và mở W&B run mới có hậu tố `-v2`.
+giữ `ignore_data_skip=False`; xác nhận checkpoint được ghi bởi run `-v2`; và
+mở W&B run mới có hậu tố `-v3`.
 
 ```bash
 # Preflight checkpoint local, chưa load dataset/model/GPU.
 uv run --frozen python \
-  src/scripts/raft_p100_5docs_cot_a/resume_training_law_checkpoint_20000.py \
+  src/scripts/raft_p100_5docs_cot_a/resume_training_law_checkpoint_21500.py \
   --preflight-only
 
-# Resume đúng từ persisted global_step=20.000 đến global_step=22.250.
+# Resume đúng từ persisted global_step=21.500 đến global_step=22.250.
 CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
-  src/scripts/raft_p100_5docs_cot_a/resume_training_law_checkpoint_20000.py
+  src/scripts/raft_p100_5docs_cot_a/resume_training_law_checkpoint_21500.py
 ```
 
-Các log `20.001–20.009` nhìn thấy trước lúc interrupt chưa nằm trong checkpoint,
-nên sẽ được tính lại. Trainer bỏ qua đúng 20.000 update đầu (80.000 train
-records với effective batch 4) và tiếp tục 2.250 update/9.000 records còn lại.
+Các update `21.501–~21.720` nhìn thấy trên W&B trước lúc interrupt chưa nằm
+trong checkpoint, nên sẽ được tính lại. Trainer bỏ qua đúng 21.500 update đầu
+(86.000 train records với effective batch 4) và tiếp tục 750 update/3.000
+records còn lại. Theo cadence hiện tại, run `-v3` sẽ eval tại step 22.000 và
+step cuối 22.250.
 
 ### MEDICAL — revision `25fdaa7cf7f08fbf9178446a8191b617f77142b2`
 

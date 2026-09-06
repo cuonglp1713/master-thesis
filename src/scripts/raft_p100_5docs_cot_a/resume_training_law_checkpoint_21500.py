@@ -1,21 +1,21 @@
-"""Resume duy nhất LAW S5-P100-5DOCS từ rolling checkpoint 20.000.
+"""Resume lần ba LAW S5-P100-5DOCS từ rolling checkpoint 21.500.
 
 Script này cố ý không nhận các override training/dataset. Nó khóa lại đúng
 recipe của ``training_law.py``, kiểm tra state cần thiết cho một exact Trainer
-resume, rồi tạo W&B run mới với hậu tố ``v2``.
+resume từ run ``v2``, rồi tạo W&B run mới với hậu tố ``v3``.
 
 Preflight local (không load dataset/model):
 
     uv run --frozen python \
         src/scripts/raft_p100_5docs_cot_a/\
-resume_training_law_checkpoint_20000.py --preflight-only
+resume_training_law_checkpoint_21500.py --preflight-only
 
 Resume trên một GPU:
 
     HF_TOKEN=... WANDB_API_KEY=... CUDA_VISIBLE_DEVICES=0 \
         uv run --frozen python \
         src/scripts/raft_p100_5docs_cot_a/\
-resume_training_law_checkpoint_20000.py
+resume_training_law_checkpoint_21500.py
 """
 
 import argparse
@@ -57,7 +57,7 @@ except ImportError:
     )
 
 
-EXPECTED_CHECKPOINT_STEP = 20_000
+EXPECTED_CHECKPOINT_STEP = 21_500
 EXPECTED_FINAL_STEP = 22_250
 EXPECTED_EFFECTIVE_BATCH_SIZE = 4
 CHECKPOINT_DIR = Path(CONFIG.output_dir) / f"checkpoint-{EXPECTED_CHECKPOINT_STEP}"
@@ -66,6 +66,7 @@ ORIGINAL_WANDB_RUN_NAME = (
     f"bs{CONFIG.train_batch_size}-ga{CONFIG.gradient_accumulation_steps}-bf16"
 )
 WANDB_V2_RUN_NAME = f"{ORIGINAL_WANDB_RUN_NAME}-v2"
+WANDB_V3_RUN_NAME = f"{ORIGINAL_WANDB_RUN_NAME}-v3"
 
 REQUIRED_CHECKPOINT_FILES = {
     "adapter_config.json",
@@ -97,14 +98,15 @@ EXPECTED_SAVED_TRAINING_ARGUMENTS = {
     "ignore_data_skip": False,
     "save_only_model": False,
     "output_dir": CONFIG.output_dir,
-    "run_name": ORIGINAL_WANDB_RUN_NAME,
+    # checkpoint-21500 được ghi bởi lần resume v2, không phải original run.
+    "run_name": WANDB_V2_RUN_NAME,
 }
 
 
 def parse_resume_args(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Resume riêng LAW RAFT_P100_5DOCS_CoT_A từ checkpoint-20000; "
+            "Resume riêng LAW RAFT_P100_5DOCS_CoT_A từ checkpoint-21500; "
             "dataset/model/training recipe không cho phép override."
         )
     )
@@ -142,7 +144,8 @@ def validate_resume_checkpoint(checkpoint_dir=CHECKPOINT_DIR):
     checkpoint_path = Path(checkpoint_dir)
     if checkpoint_path.name != f"checkpoint-{EXPECTED_CHECKPOINT_STEP}":
         raise ValueError(
-            "Script này chỉ cho phép checkpoint-20000, nhận được: "
+            f"Script này chỉ cho phép checkpoint-{EXPECTED_CHECKPOINT_STEP}, "
+            "nhận được: "
             f"{checkpoint_path}"
         )
     if not checkpoint_path.is_dir():
@@ -182,7 +185,7 @@ def validate_resume_checkpoint(checkpoint_dir=CHECKPOINT_DIR):
     max_steps = trainer_state.get("max_steps")
     if global_step != EXPECTED_CHECKPOINT_STEP:
         raise RuntimeError(
-            "trainer_state/global_step không khớp checkpoint-20000: "
+            "trainer_state/global_step không khớp checkpoint-21500: "
             f"{global_step!r}"
         )
     if max_steps != EXPECTED_FINAL_STEP:
@@ -197,7 +200,7 @@ def validate_resume_checkpoint(checkpoint_dir=CHECKPOINT_DIR):
         float(saved_epoch), expected_epoch, rel_tol=0.0, abs_tol=1e-4
     ):
         raise RuntimeError(
-            "trainer_state/epoch không tương ứng global_step=20000: "
+            "trainer_state/epoch không tương ứng global_step=21500: "
             f"expected≈{expected_epoch:.6f}, actual={saved_epoch!r}"
         )
 
@@ -235,7 +238,8 @@ def validate_resume_checkpoint(checkpoint_dir=CHECKPOINT_DIR):
         "dataset_revision": DATASET_REVISION,
         "base_model": MODEL_BASE,
         "base_model_revision": MODEL_REVISION,
-        "wandb_run_name": WANDB_V2_RUN_NAME,
+        "source_wandb_run_name": WANDB_V2_RUN_NAME,
+        "wandb_run_name": WANDB_V3_RUN_NAME,
     }
 
 
@@ -285,7 +289,7 @@ def build_common_training_argv(checkpoint_dir=CHECKPOINT_DIR):
         "--resume-from-checkpoint",
         str(checkpoint_dir),
         "--wandb-run-name",
-        WANDB_V2_RUN_NAME,
+        WANDB_V3_RUN_NAME,
         "--push-to-hub",
         "--wandb",
     ]
