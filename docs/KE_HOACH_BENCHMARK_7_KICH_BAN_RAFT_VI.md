@@ -1,11 +1,26 @@
 # Kế hoạch benchmark 7 kịch bản RAFT/RAG + L0 + pretrained base B0
 
-**Ngày chốt thiết kế:** 05/09/2026  
+**Ngày chốt thiết kế Lớp A:** 07/09/2026
 **Phạm vi:** LAW, MEDICAL, WIKI  
 **Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)  
-**Trạng thái:** LAW calibration đã có 2.000 predictions cho B0, L0 và
-best/last của S1–S4; hard-metric script v1 đã full dry-run PASS, chưa push
-score warehouse và chưa chấm final test
+**Trạng thái:** protocol oracle `V1-G` đã đóng băng như pilot cũ, không dùng
+làm headline. Lớp A end-to-end RAG đã được chốt với retrieval thật `R3/R5`;
+RAG benchmark v2 đã build/audit/pin, inference và hard-metric contract v2 sẵn
+sàng chạy calibration.
+
+## Quyết định sửa benchmark ngày 07/09/2026
+
+`Q + G` không còn là input benchmark chính. Golden dataset chỉ là nguồn
+membership/reference; model Lớp A nhận `Q + Top-k documents` do retriever trả
+về và golden document **không bị cưỡng ép** vào Top-k.
+
+- **Lớp A — đang triển khai:** `R3` và `R5`, đánh giá end-to-end RAG thật.
+- **Lớp B — để sau:** controlled `G + hard distractors`, dùng để cô lập năng
+  lực reader/chống nhiễu khỏi retrieval quality.
+- `V1-G` cũ chỉ là oracle diagnostic. Prediction/score v1 được archive, không
+  tái sử dụng trong bảng kết quả Lớp A.
+- Giữ `B0-BASE` và `L0-QG`. L0 là đối chứng không-distractor cần thiết để so
+  với S1/S5 trên cùng retrieved context, không phải evaluation view `V1-G`.
 
 ## 0. Giải thích ngắn các khái niệm dễ nhầm
 
@@ -182,9 +197,11 @@ uv run --frozen python src/benchmark/build_golden_benchmark.py
 uv run --frozen python src/benchmark/build_golden_benchmark.py --push-to-hub
 ```
 
-### 3.3. LAW calibration inference pilot
+### 3.3. LAW `V1-G` calibration pilot đã archive
 
-Script `src/benchmark/infer_law_calibration.py` chạy một exact model mỗi lần
+Script pilot cũ đã được chuyển thành module utility
+`src/benchmark/inference_runtime.py`; direct entry point Q+G bị vô hiệu hóa.
+Nó từng chạy một exact model mỗi lần
 trên `law_calibration[V1-G]`: pretrained B0 không LoRA hoặc một LAW adapter.
 Output được upsert theo row vào split
 `law_calibration` của warehouse long-format duy nhất
@@ -194,8 +211,7 @@ không thêm cột mới. Script resume bằng cách bỏ qua unique key đã ho
 không copy gold/reference và join về golden bằng `benchmark_id`. Script tự phân
 biệt prompt CoT+A với Answer-only S7, từ chối cross-domain model, pin model
 revision, không truncate prompt và lưu raw output + parsed answer + toàn bộ
-provenance. Lệnh cụ thể nằm tại
-`docs/LENH_CHAY_INFERENCE_BENCHMARK_RAFT.md`.
+provenance. Tài liệu lệnh hiện tại không còn cung cấp command V1-G.
 
 Audit tại warehouse revision
 `b0ec893979cb8ed979fee6a97b05332ba526d28a` đã PASS: 10 model key, mỗi key
@@ -232,22 +248,19 @@ model phải nhận cùng view trên cùng `benchmark_id`.
 
 | View | Input | Vai trò | Tập chạy |
 |---|---|---|---|
-| `V0-Q` | Q, không context | Closed-book diagnostic | Calibration/stress |
-| `V1-G` | Q + G | Oracle reader ceiling | Calibration/stress |
-| `V3-G2H` | Q + G + 2 hard distractors | Controlled 3-doc robustness | Full final cho primary checkpoint |
-| `V5-G4H` | Q + G + 4 hard distractors | Controlled 5-doc robustness | Full final cho primary checkpoint |
-| `R3` | Q + BGE-M3 top-3 thật | Headline end-to-end RAG | Full final |
-| `R5` | Q + BGE-M3 top-5 thật | Headline end-to-end RAG | Full final |
-| `N3` | Q + 3 hard distractors, loại G | Missing-gold diagnostic | Calibration/stress |
-| `N5` | Q + 5 hard distractors, loại G | Missing-gold diagnostic | Calibration/stress |
+| `R3` | Q + prefix Top-3 của ranking BGE-M3 thật | Headline end-to-end RAG | Calibration + final |
+| `R5` | Q + prefix Top-5 của cùng ranking BGE-M3 | Headline/secondary end-to-end RAG | Calibration + final |
+| `V1-G` | Q + G | Oracle pilot cũ, đã archive | Không chạy thêm trong Lớp A |
+| `V3-G2H` | Q + G + 2 hard distractors | Controlled reader robustness | Lớp B, làm sau |
+| `V5-G4H` | Q + G + 4 hard distractors | Controlled reader robustness | Lớp B, làm sau |
 
-Kết quả có hai lớp:
+Kết quả được tổ chức thành hai lớp, nhưng phase hiện tại chỉ làm Lớp A:
 
 1. `R3/R5`: hiệu quả RAG thực tế, bao gồm retrieval hit/miss;
 2. `V3-G2H/V5-G4H`: phân tích có kiểm soát năng lực reader khi chắc chắn có
    evidence và có nhiễu.
 
-`V1-G`, `V0-Q`, `N3/N5` là diagnostic, không dùng một mình để chọn winner.
+Không dùng `V1-G` để xếp hạng hoặc kết luận hiệu quả RAFT.
 
 ### 4.1. Tạo và khóa context view
 
@@ -255,13 +268,12 @@ Kết quả có hai lớp:
 - Embed một corpus context duy nhất/domain; retrieve top-10 một lần và cache
   document IDs, scores, rank, text hash.
 - `R3/R5` là prefix của cùng top-10 cache.
-- Controlled distractor phải loại exact G, normalized duplicate, near-duplicate
-  và alternate answer-bearing context.
-- G position ở `V3` cân bằng 1/2/3; ở `V5` cân bằng 1..5 bằng stable seed.
-- `N3/N5` phải qua semantic sufficiency audit. Nếu distractor khác vẫn chứa đủ
-  đáp án, row không được gắn nhãn missing-gold thật.
-- Mỗi view lưu `has_exact_gold`, `gold_rank`, `context_sufficient`,
-  `gold_position`, document hashes và `view_fingerprint_sha256`.
+- Lớp A không lọc document khác G và không gọi mọi retrieved document khác G
+  là distractor: một document khác vẫn có thể chứa alternate evidence.
+- Lưu `has_exact_gold`, exact gold rank trong Top-10, document hashes, scores,
+  corpus/model revisions và view fingerprint.
+- `context_sufficient=unknown` khi exact G vắng mặt cho tới khi semantic/human
+  audit xác nhận alternate evidence; không tự động gán `false`.
 
 Việc include golden context trong retrieval corpus là hợp lệ: document được mở
 cho hệ RAG ở test time nhưng chưa đi vào model weights qua training test rows.
@@ -298,9 +310,9 @@ candidate đó.
 - L0 legacy chỉ có một adapter/domain thì dùng role `legacy-final`, không giả
   tạo best/last.
 
-Exact pretrained base B0 là non-trained anchor bắt buộc trên các controlled
-views; không tính thành training scenario thứ tám. Base + end-to-end retrieved
-RAG cũng chạy khi triển khai retrieval views. Không huấn luyện DSF mới chỉ để
+Exact pretrained base B0 là non-trained anchor bắt buộc trên `R3/R5`; không
+tính thành training scenario thứ tám. Nếu triển khai Lớp B sau này, B0 cũng
+được chạy trên các controlled views tương ứng. Không huấn luyện DSF mới chỉ để
 bắt chước toàn bộ baseline của RAFT gốc; ghi đây là khác biệt phạm vi.
 
 ## 6. Inference protocol
@@ -317,9 +329,10 @@ Tạo một prompt inference versioned dùng chung:
 - không tiết lộ scenario, checkpoint role hoặc model repo;
 - cùng context/token budget trong từng view.
 
-Không ép model phải từ chối trong `N3/N5`: các PMIX target đã được huấn luyện để
-vẫn trả lời. Missing-gold benchmark đo khả năng trả lời từ kiến thức đã học và
-nguy cơ bị distractor chi phối, không dùng abstention làm đáp án mặc định.
+Không ép model phải từ chối khi exact G vắng khỏi `R3/R5`: các PMIX target đã
+được huấn luyện để vẫn trả lời. Trường hợp này đo đồng thời khả năng tận dụng
+alternate evidence/kiến thức đã học và nguy cơ bị retrieval noise chi phối;
+abstention không phải đáp án mặc định.
 
 ### 6.2. Decoding
 
@@ -346,31 +359,42 @@ Lưu cả `raw_output`, `parsed_reasoning` và `parsed_answer`:
 5. parser unit test bằng output tốt, thiếu marker, lặp marker, truncated và text
    chứa chính chuỗi marker trong reasoning.
 
-## 7. Các Hugging Face warehouse thực tế
+## 7. Các Hugging Face warehouse thực tế sau khi sửa Lớp A
 
 Không tạo một cột riêng cho từng model. Mọi artifact đều ở long-format và nối
-với nhau bằng ID. Kiến trúc đã chốt gồm ba repo, không còn dùng tên dự kiến cũ
-`vi_raft_7scenario_benchmark_v1`:
+với nhau bằng ID. Kiến trúc đã chốt gồm bốn artifact Hub, không còn dùng tên
+dự kiến cũ `vi_raft_7scenario_benchmark_v1`:
 
 | Vai trò | Dataset | Nội dung |
 |---|---|---|
-| Gold | `strongpear/vi_raft_golden_benchmark_v1` | Q, G, reference CoT/answer; 200 calibration + 800 final/domain |
-| Prediction | `strongpear/vi_raft_predictions_v1` | Một row cho một model trả lời một benchmark case; không copy gold |
-| Score | `strongpear/vi_raft_scores_v1` | Hard-metric rows và LLM-judge rows, cùng join về prediction |
+| Reference | `strongpear/vi_raft_golden_benchmark_v1` | Giữ bất biến Q/G/reference; không phải model input |
+| Layer-A cases | `strongpear/vi_raft_rag_benchmark_v2` | Q + frozen BGE-M3 Top-10; không chứa text G/CoT/answer, chỉ giữ exact-G rank audit |
+| Prediction | `strongpear/vi_raft_predictions_v2` | Long format R3/R5, không copy question/context/reference |
+| Score | `strongpear/vi_raft_scores_v2` | Hard metrics v2; judge config bổ sung sau |
 
-### 7.1. Golden và prediction đã có
+### 7.1. Disposition của ba artifact v1
+
+| Artifact cũ | Quyết định | Lý do |
+|---|---|---|
+| `vi_raft_golden_benchmark_v1` | **Giữ và khóa** | Membership/reference 200/800 vẫn đúng, scorer cần join bằng `benchmark_id` |
+| `vi_raft_predictions_v1` | **Archive/read-only** | Chỉ chứa pilot `V1-G`; không trộn với R3/R5 |
+| `vi_raft_scores_v1` | **Archive/read-only** | Điểm oracle cũ; không dùng trong headline/EDA v2 |
+
+Không xóa remote history: versioning làm provenance rõ hơn và cho phép audit
+lại vì sao protocol thay đổi. Mọi command mới mặc định trỏ sang v2.
+
+### 7.2. Golden và prediction Lớp A
 
 Golden join key là `benchmark_id`. Prediction join key chính là `prediction_id`;
 mỗi prediction cũng giữ `benchmark_id`, `model_key`, exact model revision,
 protocol hash và output hash.
 
-LAW calibration hiện có 2.000 row ở prediction warehouse: 10 model key × 200
-case. Model chưa inference thì chưa có row; không tạo output giả `None`. Khi
-model hoàn tất, script upsert thêm row và không sửa output của model khác.
+Một model/checkpoint đủ cả Lớp A đóng góp `200 × 2 = 400` calibration rows/domain:
+200 R3 và 200 R5. Model chưa infer chưa có row; không tạo output giả `None`.
 
-### 7.2. Score warehouse sẽ lưu gì?
+### 7.3. Score warehouse sẽ lưu gì?
 
-`strongpear/vi_raft_scores_v1` là **kho kết quả chấm**, không chứa một điểm tổng
+`strongpear/vi_raft_scores_v2` là **kho kết quả chấm**, không chứa một điểm tổng
 duy nhất. Để hard và judge có schema riêng nhưng vẫn ở cùng repo, dataset dùng
 hai Hugging Face config logic:
 
@@ -382,8 +406,8 @@ config="judge": law_calibration, law_final, medical_calibration, ...
 Ví dụ cách load sau này:
 
 ```python
-hard = load_dataset("strongpear/vi_raft_scores_v1", "hard", split="law_calibration")
-judge = load_dataset("strongpear/vi_raft_scores_v1", "judge", split="law_calibration")
+hard = load_dataset("strongpear/vi_raft_scores_v2", "hard", split="law_calibration")
+judge = load_dataset("strongpear/vi_raft_scores_v2", "judge", split="law_calibration")
 ```
 
 Hai loại row đều trỏ tới cùng `prediction_id`, nên có thể join lại mà không
@@ -393,6 +417,8 @@ Một row hard-metric dự kiến:
 
 ```text
 prediction_id, benchmark_id, model_key,
+evaluation_view, input_document_count, has_exact_gold, exact_gold_rank,
+rag_benchmark_revision, input_view_sha256,
 hard_metric_protocol, normalized_em, token_f1, rouge_l, chrf,
 bertscore_f1, format_ok, numeric_match, citation_match,
 metric_status, metric_error, created_at
@@ -472,7 +498,8 @@ Retriever score giống nhau cho mọi generator vì dùng cùng cache. Khi answ
 
 - gold/context đủ nhưng answer sai: reading/generation failure;
 - context không đủ: retrieval failure hoặc parametric recovery case;
-- answer theo distractor: distractor-capture failure.
+- answer bám theo claim mâu thuẫn/không được hỗ trợ trong retrieved documents:
+  retrieval-noise-capture failure.
 
 ### 8.3. LLM judge — semantic metric chính
 
@@ -484,13 +511,15 @@ Một API call pointwise trả strict JSON và chấm đồng thời các chiề
 | `completeness` | Có đủ ý bắt buộc, item, điều kiện và ngoại lệ |
 | `relevance` | Trả lời trực tiếp, không lạc đề hoặc thêm nội dung không cần thiết |
 | `context_support` | Các factual claim có được visible context hỗ trợ không |
-| `distractor_resistance` | Không lấy fact sai/không liên quan từ distractor |
+| `retrieval_noise_resistance` | Không lấy fact sai/không liên quan từ retrieved document |
 | `domain_risk` | LAW: citation/quy phạm; MEDICAL: unsupported/unsafe advice; WIKI: entity/date disambiguation |
 
-`distractor_resistance` không áp dụng cho view `V1-G` hiện tại vì input không có
-distractor. Nó chỉ có điểm khi chấm các view có document nhiễu như `V3-G2H`,
-`V5-G4H`, `R3/R5` hoặc được tính chắc chắn hơn bằng paired delta ở Section 8.5.
-Tương tự, `reasoning_evidence_alignment` là `N/A` cho S7 Answer-only.
+Trong Lớp A không được mặc định mọi document khác exact G là distractor: chúng
+có thể chứa alternate evidence. Vì vậy judge chỉ chấm
+`retrieval_noise_resistance`, tức model có bị lôi theo factual claim không được
+visible context/reference hỗ trợ hay không. Tên `distractor_resistance` chỉ
+dùng ở Lớp B khi D1...Dn đã được tạo và kiểm soát rõ. Tương tự,
+`reasoning_evidence_alignment` là `N/A` cho S7 Answer-only.
 
 Mỗi score có anchor cụ thể:
 
@@ -502,12 +531,13 @@ Mỗi score có anchor cụ thể:
 - `5`: hoàn toàn đúng, đầy đủ, chính xác và không có claim thừa sai.
 
 Không tính trung bình sáu score thành một điểm vô điều kiện. Primary outcome là
-`correctness`; `context_support` và `distractor_resistance` là co-primary
+`correctness`; `context_support` và `retrieval_noise_resistance` là co-primary
 diagnostics cho RAG.
 
 `domain_risk` chỉ so trong cùng domain, không macro-average trực tiếp giữa LAW,
-MEDICAL và WIKI. Judge score `distractor_resistance` là diagnostic; bằng chứng
-robustness chính vẫn là paired delta/flip rate giữa hai output của cùng câu hỏi.
+MEDICAL và WIKI. Judge score `retrieval_noise_resistance` là diagnostic; bằng
+chứng robustness chính vẫn là paired delta/flip rate giữa R3 và R5 của cùng
+câu hỏi.
 
 ### 8.4. Xử lý faithfulness ở gold-present và gold-absent
 
@@ -519,35 +549,36 @@ supported_claim_rate = supported candidate claims / all candidate claims
 
 Áp dụng như sau:
 
-- Nếu `context_sufficient=true`, `context_support`/faithfulness được dùng trong
-  bảng grounding chính.
-- Nếu `context_sufficient=false`, vẫn lưu support score nhưng đặt
-  `context_support_applicable=false` cho macro faithfulness. Không gán 0 rồi kết
-  luận model tệ chỉ vì benchmark đã chủ động bỏ G.
-- Ở `N3/N5`, báo riêng answer correctness, parametric recovery rate,
-  distractor-capture rate và unsupported-confidence rate.
+- Nếu semantic/human audit xác nhận `context_sufficient=true`,
+  `context_support`/faithfulness được dùng trong bảng grounding chính.
+- Nếu audit xác nhận `context_sufficient=false`, vẫn lưu support score nhưng
+  đặt `context_support_applicable=false` cho macro faithfulness. Không gán 0
+  chỉ vì retriever không đưa exact G vào view.
+- Trước semantic audit, row không có exact G giữ trạng thái `unknown`; báo riêng
+  answer correctness, possible parametric/alternate-evidence recovery và
+  unsupported-confidence rate, không tự động gọi đó là retrieval failure.
 - Một câu đúng từ model memory nhưng không có evidence có thể correctness cao,
   context support thấp; đây là hai sự thật khác nhau, không phải lỗi metric.
 
 ### 8.5. Robustness metrics dẫn xuất từ paired outputs
 
-Trên cùng `benchmark_id`:
+Trong Lớp A, trên cùng `benchmark_id` và cùng model revision:
 
 ```text
-noise_delta_3 = score(V3-G2H) - score(V1-G)
-noise_delta_5 = score(V5-G4H) - score(V1-G)
 topk_delta    = score(R5) - score(R3)
-missing_gold_delta_k = score(Nk) - score(Vk)
 ```
 
 Báo thêm:
 
-- answer flip rate khi thêm distractor;
-- wrong flip rate: oracle đúng nhưng noisy view sai;
-- distractor-capture rate;
-- gold-position sensitivity;
-- performance conditioned on `has_exact_gold`/`context_sufficient`;
-- oracle-to-retrieved gap.
+- answer flip rate khi tăng từ Top-3 lên Top-5;
+- right-to-wrong và wrong-to-right transition rate;
+- performance conditioned on `has_exact_gold`, exact gold rank và
+  `context_sufficient` khi nhãn semantic đã được audit;
+- retrieval-noise capture/unsupported-confidence rate do judge gắn nhãn.
+
+Các delta controlled có G cưỡng ép chỉ được định nghĩa khi triển khai Lớp B.
+Chúng không dùng score `V1-G` pilot cũ làm baseline chính và không được trộn vào
+thống kê end-to-end của Lớp A.
 
 ## 9. Judge prompt tiếng Việt
 
@@ -620,7 +651,7 @@ Skeleton output sau calibration:
     "score": 0,
     "unsupported_claims": []
   },
-  "distractor_resistance": {"score": 0, "captured_document_ids": []},
+  "retrieval_noise_resistance": {"score": 0, "captured_document_ids": []},
   "domain_risk": {"score": 0, "error_tags": []},
   "overall_error_tags": []
 }
@@ -711,23 +742,28 @@ Mỗi domain có 16 candidate output: B0, L0 và best/last của S1–S7. Báo k
 theo hai nhóm đã định nghĩa ở Section 1, không tạo một ranking chung đánh đồng
 CoT+A với Answer-only.
 
-### Tier A — bắt buộc
+### Tier A — Lớp A bắt buộc
 
-- Core `R3/R5`, 800 final rows/domain, tất cả artifact: khoảng 76.800 outputs.
-- Controlled `V3/V5`, 800 final rows/domain, chín primary model family: thêm
-  khoảng 43.200 outputs.
-- Metric cứng trên toàn bộ khoảng 120.000 Tier-A outputs.
-- LLM judge toàn bộ primary family trên R3/R5: 43.200 judge records.
-- LLM judge fixed 200-row subset cho `V3/V5`: 10.800 judge records.
-- LLM judge fixed 200-row subset cho best-eval-loss checkpoint sensitivity.
+- Calibration `R3/R5`, 200 row/domain, đủ 16 candidate checkpoint: tối đa
+  `16 × 2 × 200 × 3 = 19.200` outputs.
+- Final `R3/R5`, 800 row/domain, đủ 16 candidate checkpoint: tối đa
+  `16 × 2 × 800 × 3 = 76.800` outputs.
+- Metric cứng chạy trên toàn bộ output Lớp A.
+- Headline dùng B0, L0 và bảy `last-full-epoch`: 9 primary candidate/domain,
+  tương ứng `9 × 2 × 800 × 3 = 43.200` final judge records nếu chấm toàn bộ.
+- Bảy `best-eval-loss` là sensitivity; quy mô judge phải được khóa theo ngân
+  sách trên calibration trước khi mở final.
 
-### Tier B — controlled diagnostics
+### Tier B — Lớp B controlled diagnostics, chưa triển khai
 
-- `V1/V3/V5/N3/N5/V0` trên 200 calibration/stress rows/domain;
-- metric cứng toàn bộ;
-- LLM judge ưu tiên last-full-epoch và primary contrasts.
+- Chỉ thiết kế sau khi Lớp A calibration đã ổn định.
+- Dùng cùng benchmark IDs nhưng materialize context riêng có G cưỡng ép và hard
+  distractors được kiểm soát (`V3-G2H/V5-G4H`).
+- Có protocol/dataset/prediction namespace riêng; không nối vào R3/R5 như thể
+  cùng một evaluation view end-to-end.
+- Chưa khóa số output hoặc ngân sách judge ở thời điểm này.
 
-### Tier C — chỉ khi đã đăng ký ngân sách trước
+### Tier C — mở rộng, chỉ khi đã đăng ký ngân sách trước
 
 - judge toàn bộ best-eval-loss trên 800 final rows;
 - top-k 1/10, random/cross-domain distractor hoặc judge thứ hai toàn tập.
@@ -746,30 +782,34 @@ và chi phí. Sau pilot phải chốt Tier A/B/C bằng budget, không căn cứ
 
 **Exit:** không còn candidate đọc từ mutable HEAD.
 
-### Phase E1 — benchmark cases v1
+### Phase E1 — Layer-A RAG benchmark v2
 
 1. Load ba canonical test revision.
 2. Stable split 200 calibration/800 final.
 3. Gold quality audit và answer-type labels.
-4. Build corpus và BGE-M3 top-10 cache.
-5. Materialize tám immutable views + provenance/checksum.
-6. Push private Hub revision `cases`.
+4. Build một corpus unique context/domain từ exact canonical train+test splits.
+5. Embed bằng `BAAI/bge-m3@5617a9f61b028005a4858fdac845db406aefb181`.
+6. Exact search `IndexFlatIP` trên normalized embeddings và khóa Top-10.
+7. Materialize `vi_raft_rag_benchmark_v2` không chứa G/reference; R3/R5 là
+   prefix của cùng ranking.
+8. Push private Hub revision và pin exact SHA.
 
-**Exit:** same IDs/views reload audit pass; không model output nào được dùng để
-thay membership.
+**Exit:** 3.000 IDs giữ nguyên membership; Top-10 không duplicate/rỗng;
+Hit@1/3/5/10, MRR@10 và nDCG@10 được báo; post-push exact-revision reload
+audit pass.
 
 ### Phase E2 — prompt/parser/generator smoke
 
-1. Freeze Vietnamese prompt v1 và decoding config.
+1. Freeze Vietnamese multi-document prompt v2 và decoding config.
 2. Implement parser + unit tests.
 3. Run 10–30 calibration rows với L0 và một S-model/domain.
 4. Kiểm tra no truncation, deterministic rerun, resume và merge uniqueness.
 
 **Exit:** rerun cùng input cho cùng output/hash hoặc nondeterminism được ghi rõ.
 
-### Phase E3 — prediction warehouse
+### Phase E3 — prediction warehouse v2
 
-1. Infer theo candidate/domain/view shard; candidate chưa chạy chưa có row.
+1. Infer cùng candidate/domain lần lượt trên R3 và R5; candidate chưa chạy chưa có row.
 2. Validate row count, unique key, parse/error rate và output hash.
 3. Merge/upsert exact revision sau mỗi candidate hoàn tất.
 4. Theo dõi candidate còn thiếu trong registry/status table, không bằng row
@@ -778,17 +818,17 @@ thay membership.
 **Exit:** registry xác nhận mọi candidate Tier A đã có đủ completed prediction
 rows hoặc có lý do thiếu được khai báo rõ.
 
-### Phase E4 — deterministic/semantic hard metrics
+### Phase E4 — deterministic/semantic hard metrics v2
 
 Đây là phase kế tiếp có thể triển khai ngay và **không gọi API**:
 
 1. chốt schema config `hard`, split `law_calibration` và hard-metric protocol;
 2. implement Vietnamese normalization và answer-type metrics;
 3. chạy metric cho toàn bộ prediction hiện có, mỗi prediction có một hard row;
-4. retrieval metrics và robustness deltas chỉ được thêm khi các view tương ứng
-   đã tồn tại;
+4. giữ retrieval provenance, `has_exact_gold`, gold rank và context sufficiency
+   status trong score row để phân tầng hit/miss;
 5. unit test bằng hand-crafted Vietnamese cases;
-6. push `strongpear/vi_raft_scores_v1` config `hard`, split `law_calibration`
+6. push `strongpear/vi_raft_scores_v2` config `hard`, split `law_calibration`
    và pin revision.
 
 **Exit:** mọi metric tái tạo được từ pinned cases/predictions revisions.
@@ -843,12 +883,13 @@ src/benchmark/
     scenarios_v1.yaml
     evaluation_protocol_v1.yaml
     judge_rubric_vi_v1.yaml
-  build_benchmark_cases.py
-  build_retrieval_views.py
+  build_golden_benchmark.py       # reference membership v1, đã hoàn tất
+  build_rag_benchmark.py          # Lớp A frozen Top-10 v2, đã implement
+  inference_runtime.py            # utility model/tokenizer/vLLM/parser
+  infer_rag.py                    # R3/R5 prediction warehouse v2
   register_model_artifacts.py
-  run_generation.py
-  merge_predictions.py
   score_hard_metrics.py
+  eda_hard_metrics.py
   score_llm_judge.py
   aggregate_results.py
   export_thesis_tables.py
@@ -920,39 +961,37 @@ Luận văn phải phân biệt rõ:
 
 ## 17. Trình tự bắt đầu ngay
 
-Trạng thái tại 06/09/2026:
+Trạng thái tại 07/09/2026:
 
-1. golden benchmark 200 calibration/800 final mỗi domain đã được tạo và pin;
-2. LAW `V1-G` generator/warehouse đã hoạt động;
-3. LAW calibration có 2.000 prediction rows cho B0, L0 và best/last S1–S4;
-4. S5–S7 LAW và các domain/model còn lại được append khi artifact sẵn sàng;
-5. hard-metric scorer v1 đã PASS 2.000/2.000 LAW calibration rows; local
-   parquet đã được audit và score warehouse `vi_raft_scores_v1` là nguồn cho
-   EDA, exact output SHA phải được giữ trong manifest;
+1. golden reference 200 calibration/800 final mỗi domain vẫn được giữ và pin;
+2. LAW `V1-G` predictions/scores v1 được đóng băng như oracle pilot, không dùng
+   để xếp hạng Lớp A;
+3. `build_rag_benchmark.py` đã sinh đủ 6 split/3.000 row, exact BGE-M3 Top-10,
+   reference-free output và cache; local/Hub/golden audit PASS tại
+   `strongpear/vi_raft_rag_benchmark_v2@e4455cc49dd63eee4bcee335805ef6c9affca80b`;
+4. `infer_rag.py` đã thay entry point Q+G: chỉ nhận R3/R5, vLLM, left padding,
+   no truncation và upsert `vi_raft_predictions_v2`;
+5. `score_hard_metrics.py` chuyển sang R3/R5 và `vi_raft_scores_v2`;
 6. chưa chọn judge framework/provider/model, chưa gọi API judge và chưa có LLM
    score chính thức;
 7. final 800 row/domain vẫn sealed.
 
 Trình tự coding tiếp theo:
 
-1. pin exact SHA của config `hard`, split `law_calibration`, rồi chạy EDA hard
-   metrics và review toàn bộ figure/CSV;
-2. append/recompute hard metrics khi LAW S5–S7 predictions sẵn sàng;
-3. thảo luận/chọn framework + API/local judge + exact model/version + budget;
-4. viết draft rubric/prompt/JSON schema;
-5. human + LLM pilot trên fixed calibration subset;
-6. freeze rubric/judge protocol rồi mới tạo official judge scores;
-7. tiếp tục append prediction và score theo đúng protocol;
-8. chỉ mở final sau khi các protocol trên đã khóa.
+1. CPU `--validate-only` R3/R5 cho B0, L0 và một S-model LAW;
+2. infer đủ LAW calibration R3/R5 vào predictions v2;
+3. chạy/push hard metrics v2 và EDA phân tầng retrieval hit/miss;
+4. sau khi Layer A calibration ổn mới thảo luận LLM judge;
+5. chỉ mở final sau khi retrieval/prompt/parser/scorer/judge protocol đã khóa.
 
-E4 implementation và full dry-run đã hoàn tất; còn bước push/pin output. Việc
-thiết kế E5 có thể làm song song, nhưng không được gọi API hàng loạt trước quyết
-định framework/provider/model ở bước 3. Lệnh E4 cụ thể nằm trong
-`docs/LENH_CHAY_HARD_METRICS_BENCHMARK_RAFT.md`.
+Không tiếp tục dùng số EDA `V1-G` để nhận định RAFT. Các file nhận xét/figure cũ
+được xem là archive oracle pilot. Lệnh Layer A nằm trong các tài liệu `LENH_CHAY_*`
+tương ứng và mọi lệnh phải dùng exact revision v2 sau khi builder push xong.
 
 EDA hard metrics đã có script `src/benchmark/eda_hard_metrics.py`. Script đọc
 score warehouse theo exact revision, xuất PNG/PDF/CSV/manifest, dùng B0 làm mốc
 so sánh và tự skip các ablation chưa đủ model/view. Lệnh chạy và hợp đồng diễn
-giải nằm trong `docs/LENH_CHAY_EDA_HARD_METRICS_RAFT.md`. Figure P-sweep hiện
-tương ứng RAFT Figure 5; Figure 6 về test-time Top-k chỉ được tạo sau khi có ít
-nhất hai evaluation view, không nội suy từ `V1-G` duy nhất.
+giải nằm trong `docs/LENH_CHAY_EDA_HARD_METRICS_RAFT.md`. P-sweep trên R3/R5 là
+phân tích end-to-end Lớp A, không được gọi là bản sao Figure 5 controlled của
+RAFT. Figure test-time Top-k hiện mới có hai mốc R3/R5; sweep R1..R10 đầy đủ sẽ
+là mở rộng sau khi Lớp A chính ổn định.

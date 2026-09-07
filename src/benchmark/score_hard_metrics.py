@@ -7,7 +7,7 @@ score warehouse.
 
 Mặc định chạy LAW calibration, compute + validate rồi chỉ in summary. Dùng
 ``--output-file`` để lưu parquet hoặc ``--push-to-hub`` để ghi config ``hard``
-của ``strongpear/vi_raft_scores_v1``.
+của ``strongpear/vi_raft_scores_v2``. Chỉ nhận prediction Lớp A R3/R5.
 """
 
 from __future__ import annotations
@@ -30,12 +30,12 @@ from huggingface_hub import HfApi
 from sacrebleu.metrics import CHRF
 
 
-HARD_METRIC_PROTOCOL = "vi_hard_metrics_v1"
+HARD_METRIC_PROTOCOL = "vi_hard_metrics_rag_v2"
 NORMALIZATION_VERSION = "vi_nfc_casefold_token_v1"
 DEFAULT_GOLD_DATASET_ID = "strongpear/vi_raft_golden_benchmark_v1"
 DEFAULT_GOLD_REVISION = "8037679f6333fd7478e6ede0de95eb235b2634b1"
-DEFAULT_PREDICTION_DATASET_ID = "strongpear/vi_raft_predictions_v1"
-DEFAULT_OUTPUT_DATASET_ID = "strongpear/vi_raft_scores_v1"
+DEFAULT_PREDICTION_DATASET_ID = "strongpear/vi_raft_predictions_v2"
+DEFAULT_OUTPUT_DATASET_ID = "strongpear/vi_raft_scores_v2"
 DEFAULT_OUTPUT_CONFIG = "hard"
 EXPECTED_ROWS = {"calibration": 200, "final": 800}
 
@@ -83,9 +83,18 @@ HARD_SCORE_FEATURES = Features(
         "model_revision": Value("string"),
         "prediction_dataset_id": Value("string"),
         "prediction_dataset_revision": Value("string"),
-        "benchmark_dataset_id": Value("string"),
-        "benchmark_revision": Value("string"),
+        "gold_dataset_id": Value("string"),
+        "gold_revision": Value("string"),
         "inference_protocol_version": Value("string"),
+        "rag_benchmark_dataset_id": Value("string"),
+        "rag_benchmark_revision": Value("string"),
+        "input_view_sha256": Value("string"),
+        "input_document_count": Value("int64"),
+        "retrieval_model_id": Value("string"),
+        "retrieval_model_revision": Value("string"),
+        "has_exact_gold": Value("bool"),
+        "exact_gold_rank": Value("int64"),
+        "context_sufficiency_status": Value("string"),
         "hard_metric_protocol": Value("string"),
         "normalization_version": Value("string"),
         "metric_implementation": Value("string"),
@@ -148,9 +157,18 @@ PREDICTION_REQUIRED = {
     "target_format",
     "model_id",
     "model_revision",
-    "benchmark_dataset_id",
-    "benchmark_revision",
     "protocol_version",
+    "rag_benchmark_dataset_id",
+    "rag_benchmark_revision",
+    "input_view_sha256",
+    "input_document_count",
+    "retrieval_model_id",
+    "retrieval_model_revision",
+    "has_exact_gold",
+    "exact_gold_rank",
+    "context_sufficiency_status",
+    "gold_dataset_id",
+    "gold_revision",
     "parsed_answer",
     "parsed_reasoning",
     "parse_status",
@@ -184,6 +202,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--prediction-revision",
         help="Exact prediction warehouse SHA. Nếu bỏ trống, resolve HEAD một lần.",
+    )
+    parser.add_argument(
+        "--evaluation-views",
+        nargs="+",
+        choices=["R3", "R5"],
+        default=["R3", "R5"],
+        help="Mặc định chấm cả hai view Lớp A; có thể chọn riêng R3 hoặc R5 khi dry-run.",
     )
     parser.add_argument("--output-dataset-id", default=DEFAULT_OUTPUT_DATASET_ID)
     parser.add_argument("--output-config", default=DEFAULT_OUTPUT_CONFIG)
@@ -380,10 +405,17 @@ def validate_sources(
             raise ValueError(f"{label}: domain/subset không đúng.")
         if row["benchmark_id"] not in gold_ids:
             raise ValueError(f"{label}: benchmark_id không thuộc golden split.")
-        if row["benchmark_dataset_id"] != args.gold_dataset_id:
-            raise ValueError(f"{label}: benchmark_dataset_id không đúng.")
-        if row["benchmark_revision"] != args.gold_revision:
-            raise ValueError(f"{label}: benchmark_revision không đúng.")
+        if row["gold_dataset_id"] != args.gold_dataset_id:
+            raise ValueError(f"{label}: gold_dataset_id không đúng.")
+        if row["gold_revision"] != args.gold_revision:
+            raise ValueError(f"{label}: gold_revision không đúng.")
+        if row["evaluation_view"] not in set(args.evaluation_views):
+            raise ValueError(f"{label}: evaluation_view ngoài scope đã chọn.")
+        expected_k = {"R3": 3, "R5": 5}[row["evaluation_view"]]
+        if int(row["input_document_count"]) != expected_k:
+            raise ValueError(f"{label}: input_document_count không khớp view.")
+        if row["protocol_version"] != "vi_raft_rag_inference_v2":
+            raise ValueError(f"{label}: không phải inference protocol Lớp A v2.")
         if row["generation_status"] != "completed":
             raise ValueError(f"{label}: generation_status chưa completed.")
         if not str(row["parsed_answer"] or "").strip():
@@ -391,15 +423,31 @@ def validate_sources(
         if row["prediction_id"] in prediction_ids:
             raise ValueError(f"prediction_id trùng: {row['prediction_id']}")
         prediction_ids.add(row["prediction_id"])
-        pair = (row["benchmark_id"], row["model_key"])
+        pair = (row["benchmark_id"], row["model_key"], row["evaluation_view"])
         if pair in pair_keys:
             raise ValueError(f"benchmark_id/model_key trùng: {pair}")
         pair_keys.add(pair)
-        counts[row["model_key"]] += 1
-        memberships[row["model_key"]].add(row["benchmark_id"])
+        group_key = f"{row['model_key']}|{row['evaluation_view']}"
+        counts[group_key] += 1
+        memberships[group_key].add(row["benchmark_id"])
 
     if not predictions:
         raise ValueError("Prediction split rỗng.")
+    actual_views = set(predictions["evaluation_view"])
+    expected_views = set(args.evaluation_views)
+    if actual_views != expected_views:
+        raise ValueError(
+            f"Thiếu/thừa evaluation view: expected={sorted(expected_views)}, "
+            f"actual={sorted(actual_views)}."
+        )
+    models_by_view = {
+        view: {
+            row["model_key"] for row in predictions if row["evaluation_view"] == view
+        }
+        for view in actual_views
+    }
+    if len({frozenset(models) for models in models_by_view.values()}) != 1:
+        raise ValueError(f"Model coverage giữa R3/R5 không đồng nhất: {models_by_view}")
     if not args.allow_incomplete_models:
         incomplete = {
             key: count for key, count in counts.items() if count != expected_rows
@@ -421,7 +469,12 @@ def select_predictions(
     predictions: Dataset,
     golden: Dataset,
     limit_benchmark_ids: int | None,
+    evaluation_views: Sequence[str] | None = None,
 ) -> Dataset:
+    allowed_views = set(evaluation_views or ("R3", "R5"))
+    predictions = predictions.filter(
+        lambda row: row["evaluation_view"] in allowed_views
+    )
     if limit_benchmark_ids is None:
         return predictions
     if limit_benchmark_ids <= 0 or limit_benchmark_ids > len(golden):
@@ -472,9 +525,18 @@ def materialize_hard_scores(
             "model_revision": prediction["model_revision"],
             "prediction_dataset_id": args.prediction_dataset_id,
             "prediction_dataset_revision": prediction_revision,
-            "benchmark_dataset_id": args.gold_dataset_id,
-            "benchmark_revision": args.gold_revision,
+            "gold_dataset_id": args.gold_dataset_id,
+            "gold_revision": args.gold_revision,
             "inference_protocol_version": prediction["protocol_version"],
+            "rag_benchmark_dataset_id": prediction["rag_benchmark_dataset_id"],
+            "rag_benchmark_revision": prediction["rag_benchmark_revision"],
+            "input_view_sha256": prediction["input_view_sha256"],
+            "input_document_count": prediction["input_document_count"],
+            "retrieval_model_id": prediction["retrieval_model_id"],
+            "retrieval_model_revision": prediction["retrieval_model_revision"],
+            "has_exact_gold": prediction["has_exact_gold"],
+            "exact_gold_rank": prediction["exact_gold_rank"],
+            "context_sufficiency_status": prediction["context_sufficiency_status"],
             "hard_metric_protocol": HARD_METRIC_PROTOCOL,
             "normalization_version": NORMALIZATION_VERSION,
             "metric_implementation": implementation,
@@ -594,7 +656,7 @@ def validate_hard_scores(scores: Dataset, predictions: Dataset) -> dict:
         )
         if row["score_payload_sha256"] != expected_payload:
             raise AssertionError(f"{label}: score payload hash sai.")
-        counts[row["model_key"]] += 1
+        counts[f"{row['model_key']}|{row['evaluation_view']}"] += 1
     return {"rows": len(scores), "rows_by_model_key": dict(sorted(counts.items()))}
 
 
@@ -606,7 +668,7 @@ def mean(values: Iterable[float]) -> float:
 def aggregate_summary(scores: Dataset) -> dict[str, dict]:
     grouped: dict[str, list[Mapping]] = defaultdict(list)
     for row in scores:
-        grouped[row["model_key"]].append(row)
+        grouped[f"{row['model_key']}|{row['evaluation_view']}"].append(row)
     summary = {}
     for key, rows in sorted(grouped.items()):
         yes_no_rows = [row for row in rows if row["yes_no_applicable"]]
@@ -614,6 +676,8 @@ def aggregate_summary(scores: Dataset) -> dict[str, dict]:
         citation_rows = [row for row in rows if row["legal_citation_applicable"]]
         summary[key] = {
             "rows": len(rows),
+            "evaluation_view": rows[0]["evaluation_view"],
+            "exact_gold_hit_rate": mean(float(row["has_exact_gold"]) for row in rows),
             "strict_format_rate": mean(float(row["strict_format_compliance"]) for row in rows),
             "truncated_rate": mean(float(row["generation_truncated"]) for row in rows),
             "normalized_em": mean(float(row["normalized_exact_match"]) for row in rows),
@@ -642,7 +706,13 @@ def build_manifest(
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "hard_metric_protocol": HARD_METRIC_PROTOCOL,
         "normalization_version": NORMALIZATION_VERSION,
-        "scope": {"domain": args.domain, "subset": args.subset, "split": f"{args.domain}_{args.subset}"},
+        "scope": {
+            "domain": args.domain,
+            "subset": args.subset,
+            "split": f"{args.domain}_{args.subset}",
+            "evaluation_views": sorted(args.evaluation_views),
+            "layer": "A_end_to_end_rag",
+        },
         "sources": {
             "gold": {"dataset_id": args.gold_dataset_id, "revision": args.gold_revision},
             "predictions": {"dataset_id": args.prediction_dataset_id, "revision": prediction_revision},
@@ -725,6 +795,8 @@ def main() -> None:
         raise ValueError("Smoke --limit-benchmark-ids không được --push-to-hub.")
     if args.allow_incomplete_models and args.push_to_hub:
         raise ValueError("Không push official scores khi --allow-incomplete-models.")
+    if args.push_to_hub and set(args.evaluation_views) != {"R3", "R5"}:
+        raise ValueError("Official scores v2 phải chấm và push đồng thời đủ R3 + R5.")
 
     token = os.environ.get("HF_TOKEN")
     if not token:
@@ -747,8 +819,17 @@ def main() -> None:
         revision=prediction_revision,
         token=token,
     )
+    allowed_views = set(args.evaluation_views)
+    predictions = predictions.filter(
+        lambda row: row["evaluation_view"] in allowed_views
+    )
     source_audit = validate_sources(golden, predictions, args, prediction_revision)
-    selected = select_predictions(predictions, golden, args.limit_benchmark_ids)
+    selected = select_predictions(
+        predictions,
+        golden,
+        args.limit_benchmark_ids,
+        args.evaluation_views,
+    )
     scores = materialize_hard_scores(selected, golden, args, prediction_revision)
     score_audit = validate_hard_scores(scores, selected)
     summary = aggregate_summary(scores)

@@ -2,7 +2,7 @@
 
 Input mặc định được đọc trực tiếp từ Hugging Face:
 
-    strongpear/vi_raft_scores_v1 / config=hard / split=<domain>_<subset>
+    strongpear/vi_raft_scores_v2 / config=hard / split=<domain>_<subset>
 
 Script chỉ aggregate score đã có, không gọi LLM judge và không chấm lại metric.
 Mỗi run xuất PNG, PDF vector, CSV và manifest JSON có exact source revision.
@@ -30,8 +30,8 @@ from datasets import Dataset, load_dataset
 from huggingface_hub import HfApi
 
 
-EDA_PROTOCOL = "vi_raft_hard_eda_v1"
-DEFAULT_SCORE_DATASET_ID = "strongpear/vi_raft_scores_v1"
+EDA_PROTOCOL = "vi_raft_hard_eda_rag_v2"
+DEFAULT_SCORE_DATASET_ID = "strongpear/vi_raft_scores_v2"
 DEFAULT_SCORE_CONFIG = "hard"
 EXPECTED_ROWS_PER_MODEL = {"calibration": 200, "final": 800}
 
@@ -150,7 +150,7 @@ REQUIRED_COLUMNS = {
     "model_id",
     "model_revision",
     "prediction_dataset_revision",
-    "benchmark_revision",
+    "gold_revision",
     "hard_metric_protocol",
     "parse_status",
     "parse_success",
@@ -176,6 +176,10 @@ REQUIRED_COLUMNS = {
     "candidate_token_count",
     "answer_length_ratio",
     "metric_status",
+    "has_exact_gold",
+    "exact_gold_rank",
+    "input_document_count",
+    "rag_benchmark_revision",
 }
 
 PALETTE = {
@@ -367,7 +371,7 @@ def validate_scores(scores: Dataset, args: argparse.Namespace) -> dict[str, obje
                 raise ValueError(f"{label}: {metric} ngoài [0,1].")
         protocol_values.add(row["hard_metric_protocol"])
         prediction_revisions.add(row["prediction_dataset_revision"])
-        benchmark_revisions.add(row["benchmark_revision"])
+        benchmark_revisions.add(row["gold_revision"])
 
     sizes = Counter({f"{model}@{view}": len(ids) for (model, view), ids in membership.items()})
     expected = EXPECTED_ROWS_PER_MODEL[args.subset]
@@ -386,6 +390,11 @@ def validate_scores(scores: Dataset, args: argparse.Namespace) -> dict[str, obje
         )
     if len(protocol_values) != 1:
         raise ValueError(f"Có nhiều hard metric protocol: {sorted(protocol_values)}")
+    if protocol_values != {"vi_hard_metrics_rag_v2"}:
+        raise ValueError(
+            "EDA Lớp A chỉ nhận vi_hard_metrics_rag_v2; "
+            f"actual={sorted(protocol_values)}"
+        )
 
     return {
         "rows": len(scores),
@@ -451,6 +460,8 @@ def aggregate_scores(scores: Dataset) -> list[dict[str, object]]:
             / len(rows),
             "completion_rate": 1.0
             - sum(bool(row["generation_truncated"]) for row in rows) / len(rows),
+            "exact_gold_hit_rate": sum(bool(row["has_exact_gold"]) for row in rows)
+            / len(rows),
         }
         for metric in metrics:
             mean, count = mean_not_none(row[metric] for row in rows)
@@ -1020,7 +1031,7 @@ def plot_cot_ablation(
 
 
 def parse_view_top_k(view: str) -> int | None:
-    match = re.fullmatch(r"V(\d+)(?:[-_].*)?", view, flags=re.IGNORECASE)
+    match = re.fullmatch(r"[VR](\d+)(?:[-_].*)?", view, flags=re.IGNORECASE)
     return int(match.group(1)) if match else None
 
 
@@ -1085,6 +1096,111 @@ def make_model_inventory(summary: Sequence[Mapping[str, object]]) -> list[dict[s
     return output
 
 
+def retrieval_conditioned_rows(
+    scores: Dataset,
+    summary: Sequence[Mapping[str, object]],
+    checkpoint: str,
+) -> list[dict[str, object]]:
+    """Tách performance khi exact G có/không có trong visible R3/R5."""
+    selected = {
+        (str(row["model_key"]), str(row["evaluation_view"]))
+        for row in summary
+        if row["checkpoint_role"] == checkpoint
+        or row["checkpoint_role"] in {"base-model", "legacy-final"}
+    }
+    grouped: dict[tuple[str, str, bool], list[Mapping[str, object]]] = defaultdict(list)
+    for row in scores:
+        key = (str(row["model_key"]), str(row["evaluation_view"]))
+        if key in selected:
+            grouped[(key[0], key[1], bool(row["has_exact_gold"]))].append(row)
+    output = []
+    for (model_key, view, has_gold), rows in grouped.items():
+        first = rows[0]
+        meta = scenario_meta(str(first["scenario_id"]))
+        output.append(
+            {
+                "model_key": model_key,
+                "scenario_id": first["scenario_id"],
+                "scenario_order": meta["order"],
+                "scenario_label": meta["label"],
+                "evaluation_view": view,
+                "retrieval_stratum": "G in visible Top-k" if has_gold else "G absent from visible Top-k",
+                "has_exact_gold": has_gold,
+                "n": len(rows),
+                "token_f1": mean_not_none(row["token_f1"] for row in rows)[0],
+                "rouge_l_f1": mean_not_none(row["rouge_l_f1"] for row in rows)[0],
+                "chrfpp_score": mean_not_none(row["chrfpp_score"] for row in rows)[0],
+            }
+        )
+    return sorted(
+        output,
+        key=lambda row: (
+            str(row["evaluation_view"]),
+            int(row["scenario_order"]),
+            not bool(row["has_exact_gold"]),
+        ),
+    )
+
+
+def plot_retrieval_conditioned(
+    rows: Sequence[Mapping[str, object]],
+    output: Path,
+    formats: Sequence[str],
+    dpi: int,
+    domain: str,
+    subset: str,
+) -> list[Path]:
+    generated: list[Path] = []
+    for view in sorted({str(row["evaluation_view"]) for row in rows}):
+        view_rows = [row for row in rows if row["evaluation_view"] == view]
+        if {bool(row["has_exact_gold"]) for row in view_rows} != {False, True}:
+            continue
+        scenarios = sorted(
+            {str(row["scenario_id"]) for row in view_rows},
+            key=lambda value: int(scenario_meta(value)["order"]),
+        )
+        index = {
+            (str(row["scenario_id"]), bool(row["has_exact_gold"])): row
+            for row in view_rows
+        }
+        plt, _ = configure_plotting()
+        fig, axes = plt.subplots(1, 3, figsize=(16, 5), sharey=True)
+        x = np.arange(len(scenarios))
+        width = 0.38
+        for ax, (metric, label) in zip(axes, CORE_METRICS):
+            for offset, has_gold, stratum, color in (
+                (-width / 2, True, "G trong Top-k", "#4C9F70"),
+                (width / 2, False, "G vắng trong Top-k", "#E07A5F"),
+            ):
+                values = [
+                    float(index[(scenario, has_gold)][metric])
+                    if (scenario, has_gold) in index
+                    else np.nan
+                    for scenario in scenarios
+                ]
+                ax.bar(x + offset, values, width, label=stratum, color=color)
+            ax.set_title(label)
+            ax.set_xticks(
+                x,
+                [str(scenario_meta(scenario)["short"]) for scenario in scenarios],
+                rotation=15,
+            )
+            ax.set_ylim(0, 1)
+        axes[0].set_ylabel("Điểm trung bình [0,1]")
+        axes[-1].legend(loc="best")
+        fig.suptitle(f"Hiệu năng theo exact-gold retrieval — {view}", y=1.02)
+        add_calibration_note(fig, domain, subset, view)
+        fig.tight_layout(rect=(0, 0.04, 1, 1))
+        generated += save_figure(
+            fig,
+            output / f"12_retrieval_hit_conditioned_performance_{view.lower()}",
+            formats,
+            dpi,
+        )
+        plt.close(fig)
+    return generated
+
+
 def main() -> None:
     args = parse_args()
     formats = tuple(item.strip().lower() for item in args.formats.split(",") if item.strip())
@@ -1100,7 +1216,7 @@ def main() -> None:
     audit = validate_scores(scores, args)
     summary = aggregate_scores(scores)
     views = sorted(set(str(row["evaluation_view"]) for row in summary))
-    primary_view = "V1-G" if "V1-G" in views else views[0]
+    primary_view = "R3" if "R3" in views else views[0]
     primary_rows = select_primary(summary, args.primary_checkpoint, primary_view)
     if not any(row["scenario_id"] == "B0-BASE" for row in primary_rows):
         raise ValueError("Thiếu B0-BASE: không thể tạo bộ EDA có baseline bắt buộc.")
@@ -1166,6 +1282,28 @@ def main() -> None:
         generated += paths
     else:
         skipped.append({"plot": "11_test_document_topk_robustness_raft_style", "reason": "Cần ít nhất hai evaluation_view có Top-k khác nhau; hiện chỉ có " + ", ".join(views) + "."})
+
+    conditioned_rows = retrieval_conditioned_rows(
+        scores, summary, args.primary_checkpoint
+    )
+    write_csv(output / "retrieval_hit_conditioned.csv", conditioned_rows)
+    paths = plot_retrieval_conditioned(
+        conditioned_rows,
+        output,
+        formats,
+        args.dpi,
+        args.domain,
+        args.subset,
+    )
+    if paths:
+        generated += paths
+    else:
+        skipped.append(
+            {
+                "plot": "12_retrieval_hit_conditioned_performance",
+                "reason": "Cần có cả row retrieve trúng và không trúng exact G trong cùng view.",
+            }
+        )
 
     (output / "skipped_plots.json").write_text(
         json.dumps(skipped, ensure_ascii=False, indent=2), encoding="utf-8"

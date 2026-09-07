@@ -1,8 +1,8 @@
 # Lệnh chạy EDA hard metrics RAFT
 
 **Script:** `src/benchmark/eda_hard_metrics.py`  
-**Input mặc định:** `strongpear/vi_raft_scores_v1`, config `hard`  
-**EDA protocol:** `vi_raft_hard_eda_v1`
+**Input mặc định:** `strongpear/vi_raft_scores_v2`, config `hard`
+**EDA protocol:** `vi_raft_hard_eda_rag_v2`
 
 ## 1. Mục tiêu
 
@@ -21,7 +21,7 @@ metrics. Primary checkpoint mặc định là `last-full-epoch`; `best-eval-loss
 
 ## 2. Chạy từ Hugging Face
 
-Nên pin exact SHA được in sau khi push `vi_raft_scores_v1`:
+Nên pin exact SHA được in sau khi push `vi_raft_scores_v2`:
 
 ```bash
 HF_TOKEN=... uv run python src/benchmark/eda_hard_metrics.py \
@@ -58,7 +58,7 @@ HF_TOKEN=... uv run python src/benchmark/eda_hard_metrics.py \
 uv run python src/benchmark/eda_hard_metrics.py \
   --domain law \
   --subset calibration \
-  --input-file benchmark_artifacts/hard_metrics/law_calibration_hard_v1.parquet \
+  --input-file benchmark_artifacts/hard_metrics/law_calibration_rag_hard_v2.parquet \
   --output-dir benchmark_artifacts/eda/hard/law_calibration_local
 ```
 
@@ -71,7 +71,7 @@ Với B0, L0 và best/last của S1–S4, script sinh tám nhóm figure:
 | File | Câu hỏi trả lời |
 |---|---|
 | `01_primary_hard_metrics_by_scenario` | Last epoch của các kịch bản hơn/kém nhau thế nào; B0 và L0 là hai mốc neo |
-| `02_p_sweep_3docs_raft_style` | P40/P60/P80/P100 thay đổi ra sao; thiết kế tương ứng RAFT Figure 5 |
+| `02_p_sweep_3docs_raft_style` | P40/P60/P80/P100 thay đổi ra sao; kiểu trình bày lấy cảm hứng từ RAFT Figure 5 nhưng dùng R3/R5 end-to-end |
 | `03_delta_vs_base_heatmap` | Mỗi model cải thiện bao nhiêu điểm phần trăm so với B0 |
 | `04_format_and_generation_reliability` | Đúng format, parse bằng marker và không truncate ở mức nào |
 | `05_answer_type_metrics` | Yes/No, số và trích dẫn pháp lý; luôn ghi kèm số mẫu applicable `n` |
@@ -103,11 +103,16 @@ không tạo row điểm giả và không xem model thiếu là 0 điểm.
 | `09_train_document_count_ablation` | Có S1-vs-S5 hoặc S2-vs-S6 để so 3D-vs-5D |
 | `10_cot_vs_answer_only_ablation` | Có đủ S6 CoT+A và S7 Answer-only |
 | `11_test_document_topk_robustness_raft_style` | Có ít nhất hai evaluation view với số Top-k khác nhau |
+| `12_retrieval_hit_conditioned_performance_r3/r5` | Trong view có cả case exact G được retrieve và case G vắng khỏi visible Top-k |
 
-RAFT Figure 5 quét phần trăm golden context ở **training time**, nên có thể tạo
-từ S1–S4 hiện tại. RAFT Figure 6 quét số document ở **test time**; LAW hiện chỉ
-có `V1-G`, vì vậy script chủ động skip Figure 6 thay vì vẽ một đường giả từ duy
-nhất một điểm.
+P-sweep trên R3/R5 là kết quả end-to-end Lớp A, không phải bản sao Figure 5
+controlled. Plot Top-k dùng được khi có cả R3 và R5; chỉ hai mốc này chưa phải
+sweep R1..R10 đầy đủ như RAFT Figure 6.
+
+`retrieval_hit_conditioned.csv` và Figure 12 tách model score theo
+`has_exact_gold`. Đây là phân tích quan trọng để không quy lỗi retriever miss
+cho reader. Nhóm G vắng vẫn có `context_sufficiency_status=unknown` cho tới khi
+alternate-evidence audit hoàn tất.
 
 ## 6. Quy tắc đọc biểu đồ
 

@@ -1,0 +1,131 @@
+{
+  "citation": "",
+  "description": "",
+  "features": {
+    "benchmark_id": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "domain": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "benchmark_subset": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "question": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "benchmark_version": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "gold_dataset_id": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "gold_revision": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "corpus_dataset_id": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "corpus_revision": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "corpus_splits": {
+      "feature": {
+        "dtype": "string",
+        "_type": "Value"
+      },
+      "_type": "List"
+    },
+    "corpus_document_count": {
+      "dtype": "int64",
+      "_type": "Value"
+    },
+    "corpus_fingerprint_sha256": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "retrieval_model_id": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "retrieval_model_revision": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "retrieval_index_type": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "retrieval_top_k": {
+      "dtype": "int64",
+      "_type": "Value"
+    },
+    "retrieved_document_ids": {
+      "feature": {
+        "dtype": "string",
+        "_type": "Value"
+      },
+      "_type": "List"
+    },
+    "retrieved_contexts": {
+      "feature": {
+        "dtype": "string",
+        "_type": "Value"
+      },
+      "_type": "List"
+    },
+    "retrieval_scores": {
+      "feature": {
+        "dtype": "float64",
+        "_type": "Value"
+      },
+      "_type": "List"
+    },
+    "retrieval_ranks": {
+      "feature": {
+        "dtype": "int64",
+        "_type": "Value"
+      },
+      "_type": "List"
+    },
+    "exact_gold_rank": {
+      "dtype": "int64",
+      "_type": "Value"
+    },
+    "exact_gold_hit_at_3": {
+      "dtype": "bool",
+      "_type": "Value"
+    },
+    "exact_gold_hit_at_5": {
+      "dtype": "bool",
+      "_type": "Value"
+    },
+    "exact_gold_hit_at_10": {
+      "dtype": "bool",
+      "_type": "Value"
+    },
+    "context_sufficiency_status_at_3": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "context_sufficiency_status_at_5": {
+      "dtype": "string",
+      "_type": "Value"
+    },
+    "retrieval_result_sha256": {
+      "dtype": "string",
+      "_type": "Value"
+    }
+  },
+  "homepage": "",
+  "license": ""
+}

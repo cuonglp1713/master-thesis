@@ -1,0 +1,114 @@
+{
+  "protocol_version": "vi_raft_rag_benchmark_v2",
+  "created_at_utc": "2026-09-07T13:28:29.675894+00:00",
+  "output_dataset_id": "strongpear/vi_raft_rag_benchmark_v2",
+  "gold_source": {
+    "dataset_id": "strongpear/vi_raft_golden_benchmark_v1",
+    "revision": "8037679f6333fd7478e6ede0de95eb235b2634b1"
+  },
+  "retriever": {
+    "model_id": "BAAI/bge-m3",
+    "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+    "index": "FAISS IndexFlatIP",
+    "faiss_version": "1.15.0",
+    "faiss_threads": 16,
+    "similarity": "cosine via normalized inner product",
+    "top_k": 10,
+    "max_seq_length": 2048
+  },
+  "view_contract": {
+    "R3": "first 3 documents of the frozen Top-10 ranking",
+    "R5": "first 5 documents of the frozen Top-10 ranking",
+    "gold_forced_into_retrieval": false,
+    "reference_fields_in_output": false,
+    "same_context_per_benchmark_id_for_every_model": true
+  },
+  "domain_corpora": {
+    "law": {
+      "dataset_id": "strongpear/law_QA_with_context_95k_samples_benchmark_split_v1",
+      "revision": "b2455a28d66befa200ab4030440df1515d6e81e1",
+      "splits": [
+        "train",
+        "test"
+      ]
+    },
+    "medical": {
+      "dataset_id": "strongpear/medical_QA_with_context_120k_samples_benchmark_split_v1",
+      "revision": "83aabb4edeab1122730579f5453597ec5bcf0bd8",
+      "splits": [
+        "train",
+        "test"
+      ]
+    },
+    "wiki": {
+      "dataset_id": "strongpear/wiki_QA_with_context_150k_samples_benchmark_split_v1",
+      "revision": "f360e2fd772baa64cd11415c2317caabdfb41388",
+      "splits": [
+        "train",
+        "test"
+      ]
+    }
+  },
+  "audits": {
+    "law_calibration": {
+      "rows": 200,
+      "exact_gold_hit_at_1": 0.655,
+      "exact_gold_hit_at_3": 0.755,
+      "exact_gold_hit_at_5": 0.81,
+      "exact_gold_hit_at_10": 0.84,
+      "exact_gold_mrr_at_10": 0.7179226190476191,
+      "exact_gold_ndcg_at_10": 0.7476628901839237,
+      "membership_sha256": "29c9062c674661d5c08b54f74ba1a55bf5d401e3c3a293eeee23f84bb36a92c5"
+    },
+    "law_final": {
+      "rows": 800,
+      "exact_gold_hit_at_1": 0.63,
+      "exact_gold_hit_at_3": 0.76875,
+      "exact_gold_hit_at_5": 0.8075,
+      "exact_gold_hit_at_10": 0.8675,
+      "exact_gold_mrr_at_10": 0.7083363095238095,
+      "exact_gold_ndcg_at_10": 0.7467545411640912,
+      "membership_sha256": "367a4d3f95e6e4ee558ae8f12167011ea8b8316af0376abd7224f2eb7d37d887"
+    },
+    "medical_calibration": {
+      "rows": 200,
+      "exact_gold_hit_at_1": 0.555,
+      "exact_gold_hit_at_3": 0.77,
+      "exact_gold_hit_at_5": 0.8,
+      "exact_gold_hit_at_10": 0.895,
+      "exact_gold_mrr_at_10": 0.6673749999999999,
+      "exact_gold_ndcg_at_10": 0.7222771601889966,
+      "membership_sha256": "d8a7f4e90b40e8ace1711b792bbe7524cd6b851d7e4f16811aa4d9c3be613046"
+    },
+    "medical_final": {
+      "rows": 800,
+      "exact_gold_hit_at_1": 0.57125,
+      "exact_gold_hit_at_3": 0.7175,
+      "exact_gold_hit_at_5": 0.7725,
+      "exact_gold_hit_at_10": 0.8275,
+      "exact_gold_mrr_at_10": 0.6580942460317458,
+      "exact_gold_ndcg_at_10": 0.6991327458462672,
+      "membership_sha256": "fd51b2ca87fca5790041dfe1adc79ff10dcfc70222ca5c7e7bd08ffc2aaf27f8"
+    },
+    "wiki_calibration": {
+      "rows": 200,
+      "exact_gold_hit_at_1": 0.79,
+      "exact_gold_hit_at_3": 0.905,
+      "exact_gold_hit_at_5": 0.95,
+      "exact_gold_hit_at_10": 0.97,
+      "exact_gold_mrr_at_10": 0.8590059523809523,
+      "exact_gold_ndcg_at_10": 0.8864410640934475,
+      "membership_sha256": "78d72bed6172e6cbbd2f98895b9afe0cba72080f0d0b1f44f632a3f1f86aef8c"
+    },
+    "wiki_final": {
+      "rows": 800,
+      "exact_gold_hit_at_1": 0.7875,
+      "exact_gold_hit_at_3": 0.9175,
+      "exact_gold_hit_at_5": 0.9425,
+      "exact_gold_hit_at_10": 0.955,
+      "exact_gold_mrr_at_10": 0.8534558531746036,
+      "exact_gold_ndcg_at_10": 0.8788294426387441,
+      "membership_sha256": "8158e0646826e95a87bdaecc1d00a9dedaa33419df467fb688e0b1264da4786c"
+    }
+  }
+}

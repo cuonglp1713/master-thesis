@@ -1,5 +1,9 @@
 # Nhận xét EDA hard metrics — LAW calibration V1-G
 
+> **ARCHIVE — oracle pilot, 07/09/2026:** tài liệu này không phải kết quả
+> benchmark Lớp A và không được dùng để xếp hạng/kết luận hiệu quả RAFT.
+> Benchmark chính đã chuyển sang retrieval thật R3/R5, prediction/score v2.
+
 ## 1. Phạm vi và provenance
 
 Tài liệu này phân tích artifact:

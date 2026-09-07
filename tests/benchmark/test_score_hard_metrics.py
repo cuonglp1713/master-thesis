@@ -18,6 +18,7 @@ from src.benchmark.score_hard_metrics import (
     select_predictions,
     strict_format_compliance,
     token_scores,
+    validate_sources,
     validate_hard_scores,
     vietnamese_tokens,
     yes_no_label,
@@ -32,6 +33,10 @@ def make_args():
         prediction_dataset_id=DEFAULT_PREDICTION_DATASET_ID,
         gold_dataset_id=DEFAULT_GOLD_DATASET_ID,
         gold_revision=DEFAULT_GOLD_REVISION,
+        subset="calibration",
+        domain="law",
+        evaluation_views=["R3"],
+        allow_incomplete_models=True,
     )
 
 
@@ -55,16 +60,28 @@ def make_prediction(answer="Không được thực hiện hành vi này."):
                 "model_key": "s1_p100d3:last",
                 "domain": "law",
                 "benchmark_subset": "calibration",
-                "evaluation_view": "V1-G",
+                "evaluation_view": "R3",
                 "scenario_id": "S1-P100-3DOCS",
                 "checkpoint_role": "last-full-epoch",
                 "target_format": "cot_answer",
                 "model_id": "strongpear/test-law-model",
                 "model_revision": "b" * 40,
-                "protocol_version": "law_calibration_v1_g_v1",
+                "protocol_version": "vi_raft_rag_inference_v2",
+                "rag_benchmark_dataset_id": "strongpear/vi_raft_rag_benchmark_v2",
+                "rag_benchmark_revision": "d" * 40,
+                "input_view_sha256": "e" * 64,
+                "input_document_count": 3,
+                "retrieval_model_id": "BAAI/bge-m3",
+                "retrieval_model_revision": "f" * 40,
+                "has_exact_gold": True,
+                "exact_gold_rank": 2,
+                "context_sufficiency_status": "exact_gold_present",
+                "gold_dataset_id": DEFAULT_GOLD_DATASET_ID,
+                "gold_revision": DEFAULT_GOLD_REVISION,
                 "parsed_answer": answer,
                 "parsed_reasoning": "Đối chiếu quy định.",
                 "parse_status": "marker",
+                "generation_status": "completed",
                 "finish_reason": "stop",
                 "output_text_sha256": "c" * 64,
             }
@@ -171,14 +188,58 @@ class VietnameseHardMetricTest(unittest.TestCase):
                     "prediction_id": f"{model}-{index}",
                     "benchmark_id": f"law-{index}",
                     "model_key": model,
+                    "evaluation_view": "R3",
                 }
                 for model in ("m1", "m2")
                 for index in range(3)
             ]
         )
-        selected = select_predictions(predictions, golden, 2)
+        selected = select_predictions(predictions, golden, 2, ["R3"])
         self.assertEqual(len(selected), 4)
         self.assertEqual(set(selected["model_key"]), {"m1", "m2"})
+
+    def test_source_gate_requires_paired_r3_r5_coverage(self):
+        args = make_args()
+        args.evaluation_views = ["R3", "R5"]
+        args.allow_incomplete_models = False
+        golden = Dataset.from_list(
+            [
+                {
+                    "benchmark_id": f"law-{index}",
+                    "domain": "law",
+                    "benchmark_subset": "calibration",
+                    "reference_answer": f"Đáp án {index}",
+                    "benchmark_version": "vi_raft_golden_benchmark_v1",
+                }
+                for index in range(200)
+            ]
+        )
+        template = dict(make_prediction()[0])
+        rows = []
+        for view, top_k in (("R3", 3), ("R5", 5)):
+            for index in range(200):
+                row = dict(template)
+                row.update(
+                    prediction_id=f"{view}-{index}",
+                    benchmark_id=f"law-{index}",
+                    evaluation_view=view,
+                    input_document_count=top_k,
+                    has_exact_gold=True,
+                    exact_gold_rank=2,
+                    parsed_answer=f"Đáp án {index}",
+                )
+                rows.append(row)
+        audit = validate_sources(
+            golden, Dataset.from_list(rows), args, PREDICTION_REVISION
+        )
+        self.assertEqual(audit["prediction_rows"], 400)
+        with self.assertRaisesRegex(ValueError, "evaluation view"):
+            validate_sources(
+                golden,
+                Dataset.from_list([row for row in rows if row["evaluation_view"] == "R3"]),
+                args,
+                PREDICTION_REVISION,
+            )
 
 
 if __name__ == "__main__":

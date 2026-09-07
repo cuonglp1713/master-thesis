@@ -7,6 +7,7 @@ from src.benchmark.eda_hard_metrics import (
     aggregate_scores,
     compute_win_tie_loss,
     parse_view_top_k,
+    retrieval_conditioned_rows,
     select_primary,
     validate_scores,
 )
@@ -29,15 +30,19 @@ def make_row(
         "model_key": model_key,
         "domain": "law",
         "benchmark_subset": "calibration",
-        "evaluation_view": "V1-G",
+        "evaluation_view": "R3",
         "scenario_id": scenario_id,
         "checkpoint_role": checkpoint_role,
         "target_format": "cot_answer",
         "model_id": f"strongpear/{model_key}",
         "model_revision": "a" * 40,
         "prediction_dataset_revision": "b" * 40,
-        "benchmark_revision": "c" * 40,
-        "hard_metric_protocol": "vi_hard_metrics_v1",
+        "gold_revision": "c" * 40,
+        "hard_metric_protocol": "vi_hard_metrics_rag_v2",
+        "has_exact_gold": True,
+        "exact_gold_rank": 2,
+        "input_document_count": 3,
+        "rag_benchmark_revision": "d" * 40,
         "parse_status": "marker",
         "parse_success": True,
         "strict_format_compliance": True,
@@ -108,7 +113,7 @@ class HardMetricEdaTest(unittest.TestCase):
         self.assertEqual(base["numeric_applicable_n"], 1)
 
     def test_primary_uses_baselines_and_requested_checkpoint(self):
-        primary = select_primary(aggregate_scores(make_scores()), "last-full-epoch", "V1-G")
+        primary = select_primary(aggregate_scores(make_scores()), "last-full-epoch", "R3")
         self.assertEqual(
             [row["model_key"] for row in primary],
             ["b0_base:base", "l0_qg:legacy", "s1:last"],
@@ -116,8 +121,8 @@ class HardMetricEdaTest(unittest.TestCase):
 
     def test_win_tie_loss_is_paired_against_base(self):
         scores = make_scores()
-        primary = select_primary(aggregate_scores(scores), "last-full-epoch", "V1-G")
-        results = compute_win_tie_loss(scores, primary, "V1-G", 1e-12)
+        primary = select_primary(aggregate_scores(scores), "last-full-epoch", "R3")
+        results = compute_win_tie_loss(scores, primary, "R3", 1e-12)
         legacy = next(row for row in results if row["model_key"] == "l0_qg:legacy")
         self.assertEqual(legacy["paired_n"], 2)
         self.assertAlmostEqual(legacy["win_rate"], 0.5)
@@ -132,7 +137,21 @@ class HardMetricEdaTest(unittest.TestCase):
     def test_parse_view_top_k(self):
         self.assertEqual(parse_view_top_k("V1-G"), 1)
         self.assertEqual(parse_view_top_k("V5-R"), 5)
+        self.assertEqual(parse_view_top_k("R3"), 3)
         self.assertIsNone(parse_view_top_k("retrieved"))
+
+    def test_retrieval_conditioning_keeps_hit_and_miss_separate(self):
+        rows = make_scores().to_list()
+        for row in rows:
+            row["has_exact_gold"] = row["benchmark_id"].endswith("0")
+            row["exact_gold_rank"] = 2 if row["has_exact_gold"] else 7
+        scores = Dataset.from_list(rows)
+        conditioned = retrieval_conditioned_rows(
+            scores, aggregate_scores(scores), "last-full-epoch"
+        )
+        base = [row for row in conditioned if row["scenario_id"] == "B0-BASE"]
+        self.assertEqual(len(base), 2)
+        self.assertEqual({row["has_exact_gold"] for row in base}, {False, True})
 
 
 if __name__ == "__main__":
