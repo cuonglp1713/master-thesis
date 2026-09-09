@@ -1,0 +1,13 @@
+{
+  "artifact_role": "temporary_transport_and_parser_test_only",
+  "changed_field": "body.model",
+  "eligible_for_official_benchmark": false,
+  "input_jsonl": "/home/cuonglp-ubuntu/workspace/thesis/benchmark_artifacts/llm_judge/tests/e5_2_law_calibration_test24_v1/openai_batch_requests.jsonl",
+  "input_sha256": "8eb3a1cdb5087de857bc5662a3f4182e21199c050ae0d9beb59df7da7eacd7da",
+  "output_jsonl": "/home/cuonglp-ubuntu/workspace/thesis/benchmark_artifacts/llm_judge/tests/e5_2_law_calibration_test24_v1/openai_batch_requests_gpt4o_mini_tmp.jsonl",
+  "output_sha256": "e466dbfbd3bc3388cceb437bfcc4c3e5efa3491db428d82ced160fe927d92d00",
+  "request_count": 336,
+  "source_model": "gpt-4o-2024-11-20",
+  "target_model": "gpt-4o-mini",
+  "unique_custom_ids": 336
+}

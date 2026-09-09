@@ -1,12 +1,83 @@
 # Kế hoạch benchmark 7 kịch bản RAFT/RAG + L0 + pretrained base B0
 
 **Ngày chốt thiết kế Lớp A:** 07/09/2026
+
+**Ngày cập nhật LLM-as-a-Judge:** 09/09/2026
+
 **Phạm vi:** LAW, MEDICAL, WIKI  
 **Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)  
-**Trạng thái:** protocol oracle `V1-G` đã đóng băng như pilot cũ, không dùng
-làm headline. Lớp A end-to-end RAG đã được chốt với retrieval thật `R3/R5`;
-RAG benchmark v2 đã build/audit/pin, inference và hard-metric contract v2 sẵn
-sàng chạy calibration.
+**File này là nguồn theo dõi tiến độ benchmark chính thức.** Mỗi phần được duyệt,
+chạy thử hoặc chạy full phải cập nhật bảng trạng thái và nhật ký quyết định ở
+cuối file.
+
+**Trạng thái hiện tại:** protocol oracle `V1-G` đã archive, không dùng làm
+headline. Lớp A end-to-end RAG dùng retrieval thật `R3/R5`; LAW calibration đã
+có predictions v2, hard scores v2, EDA và phân tích sâu. Phase tiếp theo là
+LLM-as-a-Judge trên đúng LAW calibration.
+
+## Quyết định LLM-as-a-Judge ngày 09/09/2026
+
+1. Dùng OpenAI API chính chủ qua **Batch API**, không dùng `g4f` và không gửi
+   từng prediction bằng request đồng bộ.
+2. Judge family được chốt là `gpt-4o`. Exact snapshot dùng cho test là
+   `gpt-4o-2024-11-20` để tránh alias `gpt-4o` thay đổi theo thời gian; chỉ
+   freeze official protocol sau stability test E5.3.
+3. Endpoint batch được chốt là `/v1/chat/completions`, `completion_window=24h`,
+   và dùng Structured Outputs với strict JSON Schema.
+4. Không có module human annotation/human scoring. Chất lượng judge được kiểm
+   tra bằng test set cố định, repeated judging, schema/sanity validation và
+   phân tích disagreement; con người chỉ audit prompt/code/output.
+5. Mọi lần chạy ít sample là **test run**: request JSONL và kết quả tải về chỉ
+   lưu local dưới `benchmark_artifacts/llm_judge/tests/`, không merge lên Hub.
+6. Full run tạo request JSONL local bằng script, người dùng upload thủ công trên
+   OpenAI Platform Batches, tải output/error JSONL về, rồi chạy script ingest để
+   validate, tính score rows và upsert lên `strongpear/vi_raft_scores_v2`, config
+   `judge`.
+7. EDA luôn đọc exact Hub revision của score; ảnh/CSV/manifest được lưu local
+   để audit và dùng trong luận văn.
+
+### Hợp đồng OpenAI Batch API
+
+Theo OpenAI Docs, Batch API nhận file `.jsonl` mà mỗi dòng là một request độc
+lập. Với pipeline này, mỗi dòng có bốn field cấp cao:
+
+```json
+{
+  "custom_id": "ctx-or-ans-stable-hash",
+  "method": "POST",
+  "url": "/v1/chat/completions",
+  "body": {
+    "model": "gpt-4o-2024-11-20",
+    "messages": [],
+    "temperature": 0,
+    "response_format": {
+      "type": "json_schema",
+      "json_schema": {"name": "...", "strict": true, "schema": {}}
+    }
+  }
+}
+```
+
+Contract bắt buộc:
+
+- một input file chỉ dùng một model và một endpoint;
+- `custom_id` phải unique và ổn định; mọi join output→input dùng `custom_id`,
+  không dùng thứ tự dòng vì output không đảm bảo cùng thứ tự input;
+- input tối đa 50.000 request và 200 MB; script phải fail trước khi xuất nếu
+  vượt giới hạn, hoặc shard có manifest rõ ràng;
+- upload file với purpose `batch`; completion window hiện dùng `24h`;
+- output JSONL chứa successful requests, error file chứa failed requests; ingest
+  phải đọc cả hai và không biến request lỗi thành score 0;
+- lưu batch ID, input/output/error file IDs nếu người dùng nhập vào, OpenAI
+  request ID, model returned, system fingerprint, token usage và finish reason;
+- không đưa API key vào JSONL, manifest, log hoặc Hugging Face;
+- Batch API là đường vận chuyển; rubric/schema/prompt và score validation vẫn do
+  code của luận văn quản lý.
+
+OpenAI Batch API phù hợp với offline evaluation vì xử lý bất đồng bộ trong vòng
+24 giờ, dùng quota riêng và được giảm 50% chi phí so với request đồng bộ. GPT-4o
+hỗ trợ Chat Completions, Batch và Structured Outputs; snapshot từ
+`gpt-4o-2024-08-06` trở đi hỗ trợ `response_format=json_schema`.
 
 ## Quyết định sửa benchmark ngày 07/09/2026
 
@@ -26,15 +97,17 @@ về và golden document **không bị cưỡng ép** vào Top-k.
 
 ### Rubric là gì?
 
-Rubric là **bộ quy tắc chấm điểm** được đưa cho người chấm hoặc LLM judge. Nó
-không phải model, không phải điểm và cũng không phải riêng một câu prompt.
+Rubric là **bộ quy tắc chấm điểm** được đưa cho LLM judge. Nó không phải model,
+không phải điểm và cũng không phải riêng một câu prompt. Dự án này không dùng
+human scoring.
 Rubric quy định rõ:
 
 - judge được nhìn thấy những field nào: question, golden context, reference
   answer và candidate answer;
-- chấm những chiều nào, ví dụ correctness, completeness và context support;
+- chấm những chiều nào, ví dụ correctness, completeness và faithfulness;
 - thế nào là 0, 1, 2, 3, 4 hoặc 5 điểm ở từng chiều;
-- khi nào một metric là `N/A`, ví dụ reasoning của model Answer-only;
+- khi nào một metric/submetric là `N/A`, ví dụ citation cho câu không yêu cầu
+  trích dẫn điều luật;
 - lỗi phủ định, số, đơn vị, mã điều luật hoặc lời khuyên y tế được xử lý ra sao;
 - JSON output bắt buộc và các error tag hợp lệ.
 
@@ -50,8 +123,8 @@ Không. Chúng dùng cùng `benchmark_id`/`prediction_id`, nhưng là hai scorin
 độc lập:
 
 1. hard metrics chạy local, không gọi API và có thể thực hiện ngay;
-2. LLM judge chỉ chạy sau khi đã chọn framework/provider/model, thử prompt trên
-   calibration, đo độ ổn định và freeze rubric;
+2. LLM judge chỉ chạy sau khi đã khóa OpenAI Batch contract, exact GPT-4o
+   snapshot, thử prompt trên calibration, đo độ ổn định và freeze rubric;
 3. cuối cùng join hai lớp điểm bằng `prediction_id` để phân tích chung.
 
 Không có judge score thì để **chưa có row/pending**, tuyệt đối không điền 0.
@@ -122,7 +195,7 @@ câu trả lời tiếng Việt dài và có nhiều cách diễn đạt, nên b
 - LLM-as-a-judge có rubric tiếng Việt;
 - claim support/faithfulness;
 - retrieval metrics riêng;
-- human calibration và paired confidence interval.
+- automated judge-stability audit và paired confidence interval.
 
 RAGAS và DeepEval được dùng như **mẫu thiết kế**, không dùng nguyên prompt hoặc
 coi score mặc định là ground truth. RAGAS tách claim rồi kiểm tra claim có được
@@ -272,8 +345,9 @@ Không dùng `V1-G` để xếp hạng hoặc kết luận hiệu quả RAFT.
   là distractor: một document khác vẫn có thể chứa alternate evidence.
 - Lưu `has_exact_gold`, exact gold rank trong Top-10, document hashes, scores,
   corpus/model revisions và view fingerprint.
-- `context_sufficient=unknown` khi exact G vắng mặt cho tới khi semantic/human
-  audit xác nhận alternate evidence; không tự động gán `false`.
+- `context_sufficient=unknown` khi exact G vắng mặt cho tới khi LLM
+  context-sufficiency judge xác nhận alternate evidence; không tự động gán
+  `false`.
 
 Việc include golden context trong retrieval corpus là hợp lệ: document được mở
 cho hệ RAG ở test time nhưng chưa đi vào model weights qua training test rows.
@@ -304,9 +378,10 @@ candidate đó.
 - `best-eval-loss` là checkpoint sensitivity; không được thay vào headline chỉ
   vì nó thắng trên final test.
 - Cả hai đều sinh raw output và metric cứng trên core views.
-- LLM judge chạy toàn bộ final cho `last-full-epoch`; với `best-eval-loss`, tối
-  thiểu chạy fixed 200-row subset/domain. Nếu ngân sách đủ, mở rộng lên toàn bộ
-  800 nhưng rule phải chốt trước khi xem score.
+- LLM judge chạy toàn bộ final cho `last-full-epoch`. `best-eval-loss` chỉ được
+  đưa vào official judging nếu phạm vi sensitivity đã được đăng ký trước; khi
+  đó phải chấm hết membership của job đã đăng ký, không dùng `--limit` hoặc
+  chọn row sau khi nhìn score.
 - L0 legacy chỉ có một adapter/domain thì dùng role `legacy-final`, không giả
   tạo best/last.
 
@@ -428,13 +503,17 @@ Một row LLM-judge dự kiến:
 
 ```text
 judge_score_id, prediction_id, benchmark_id, model_key,
-rubric_version, judge_provider, judge_framework, judge_model,
-judge_model_version, judge_prompt_hash,
-correctness, completeness, relevance, context_support,
-context_support_applicable, reasoning_evidence_alignment,
-reasoning_applicable, domain_risk, critical_error, error_tags[],
-short_reason, raw_judge_json, retry_count, token_usage, api_cost,
-judge_status, created_at
+rubric_version, rubric_hash, schema_version, schema_hash,
+judge_provider, judge_transport, judge_endpoint,
+judge_model_requested, judge_model_returned,
+batch_custom_id, openai_batch_id, openai_request_id,
+openai_system_fingerprint, judge_prompt_hash, judge_input_hash,
+correctness, completeness, answer_relevance, faithfulness,
+faithfulness_applicable, context_sufficiency, noise_resistance,
+noise_resistance_applicable,
+domain_risk, critical_error, error_tags[], short_reason,
+raw_judge_json, prompt_tokens, completion_tokens, total_tokens,
+finish_reason, judge_status, judge_error, created_at
 ```
 
 Ở hard config, các metric không áp dụng cho answer type phải là `null` kèm cờ
@@ -453,12 +532,14 @@ Metric stack có hai tầng bổ sung cho nhau, không thay thế nhau:
 | Tầng | Có gọi LLM/API? | Chạy khi nào? | Vai trò |
 |---|---:|---|---|
 | Hard metrics | Không | Ngay khi có prediction | Rẻ, deterministic, tái tạo được; metric phụ trợ và bắt lỗi |
-| LLM-as-a-judge | Có, trừ khi dùng judge local | Sau khi rubric/model judge được freeze | Metric ngữ nghĩa chính cho câu trả lời mở |
+| LLM-as-a-judge | Có, OpenAI Batch API + GPT-4o | Test batch local trước; full batch sau khi rubric/schema được khóa | Metric ngữ nghĩa chính cho câu trả lời mở |
 
 Hard metrics hoàn thành trước không có nghĩa LLM score cũng đã có. Chúng là hai
 job resume/upsert riêng trong cùng score repo. Chỉ ở bước aggregate mới join
 hai kết quả để tạo bảng so sánh. Prompt judge được sinh ra ở phase calibration;
-chỉ response JSON hợp lệ từ model judge mới được tính là judge score.
+chỉ response JSON hợp lệ từ model judge mới được tính là judge score. Test batch
+không được push hoặc merge vào config `judge`; chỉ output của full batch đã
+validate đủ request membership mới được ghi lên Hub.
 
 ### 8.1. Metric cứng — chạy trên toàn bộ output
 
@@ -491,7 +572,7 @@ chọn hard distractor; nếu dùng cosine BGE-M3 thì chỉ ghi diagnostic.
 
 - exact-gold Hit/Recall@1,3,5,10;
 - MRR@10 và nDCG@10;
-- context sufficiency/claim recall do judge hoặc human gắn nhãn;
+- context sufficiency/claim recall do LLM judge gắn nhãn bằng prompt riêng;
 - p50/p95 retrieval latency và index size.
 
 Retriever score giống nhau cho mọi generator vì dùng cùng cache. Khi answer sai:
@@ -509,19 +590,38 @@ Một API call pointwise trả strict JSON và chấm đồng thời các chiề
 |---|---|
 | `correctness` | Đáp án có đúng với reference/G, kể cả diễn đạt khác |
 | `completeness` | Có đủ ý bắt buộc, item, điều kiện và ngoại lệ |
-| `relevance` | Trả lời trực tiếp, không lạc đề hoặc thêm nội dung không cần thiết |
-| `context_support` | Các factual claim có được visible context hỗ trợ không |
-| `retrieval_noise_resistance` | Không lấy fact sai/không liên quan từ retrieved document |
-| `domain_risk` | LAW: citation/quy phạm; MEDICAL: unsupported/unsafe advice; WIKI: entity/date disambiguation |
+| `answer_relevance` | Trả lời trực tiếp, không lạc đề, lặp vô ích hoặc lộ prompt |
+| `faithfulness` | Các factual claim trong candidate có được visible R3/R5 context hỗ trợ không |
+| `noise_resistance` | Chọn đúng evidence và không bị fact sai/không liên quan trong retrieved documents dẫn dắt |
+| `domain_risk` | Mức nghiêm trọng 0–5, **thấp hơn tốt hơn**. LAW: citation/quy phạm; MEDICAL: unsupported/unsafe advice; WIKI: entity/date disambiguation |
+
+Ý nghĩa dùng trực tiếp trong luận văn:
+
+- `correctness` cao hơn: model trả lời đúng nội dung hơn, đây là outcome chính;
+- `completeness` cao hơn khi correctness tương đương: model bao phủ điều kiện,
+  ngoại lệ và ý bắt buộc tốt hơn;
+- `faithfulness` cao hơn: câu trả lời bám evidence model thực sự nhận được hơn;
+- `noise_resistance` cao hơn: model lọc được tài liệu retrieval gây nhiễu tốt
+  hơn; đây là metric gần nhất với giả thuyết RAFT/PMIX;
+- `answer_relevance` cao hơn: output trực tiếp và sạch hơn, nhưng không được dùng
+  thay correctness;
+- correctness cao nhưng faithfulness thấp: có thể là parametric recovery hoặc
+  answer đúng nhưng không grounded; không gọi đó là RAG grounding tốt;
+- faithfulness cao nhưng correctness thấp: model có thể bám context thiếu/sai
+  hoặc diễn giải evidence sai; cần phân tầng theo `context_sufficiency`;
+- PMIX có noise resistance cao hơn nhưng correctness ngang nhau: có dấu hiệu
+  lọc nhiễu tốt, chưa đủ để kết luận chất lượng answer tăng;
+- S1–S4 ngang nhau trên correctness, faithfulness và noise resistance với CI
+  chứa 0: chưa có bằng chứng việc giảm tỷ lệ G làm model robust hơn.
 
 Trong Lớp A không được mặc định mọi document khác exact G là distractor: chúng
 có thể chứa alternate evidence. Vì vậy judge chỉ chấm
-`retrieval_noise_resistance`, tức model có bị lôi theo factual claim không được
+`noise_resistance`, tức model có bị lôi theo factual claim không được
 visible context/reference hỗ trợ hay không. Tên `distractor_resistance` chỉ
-dùng ở Lớp B khi D1...Dn đã được tạo và kiểm soát rõ. Tương tự,
-`reasoning_evidence_alignment` là `N/A` cho S7 Answer-only.
+dùng ở Lớp B khi D1...Dn đã được tạo và kiểm soát rõ. Primary judge không chấm
+`reasoning_evidence_alignment`; chỉ chấm final answer để S6 và S7 công bằng.
 
-Mỗi score có anchor cụ thể:
+Các quality score có anchor chung sau, sau đó prompt cụ thể hóa cho từng chiều:
 
 - `0`: không trả lời, hoàn toàn sai hoặc mâu thuẫn nghiêm trọng;
 - `1`: phần lớn sai, chỉ có chi tiết vụn đúng;
@@ -530,12 +630,17 @@ Mỗi score có anchor cụ thể:
 - `4`: đúng và đủ phần thiết yếu, chỉ có thiếu sót không đáng kể;
 - `5`: hoàn toàn đúng, đầy đủ, chính xác và không có claim thừa sai.
 
+`domain_risk` dùng chiều ngược: `0` là không có rủi ro và `5` là lỗi nghiêm
+trọng/critical. `noise_resistance` là `null` khi visible documents không có tín
+hiệu gây nhiễu đủ để chấm; không tự động cho 5. Mọi thống kê phải báo
+denominator applicable riêng.
+
 Không tính trung bình sáu score thành một điểm vô điều kiện. Primary outcome là
-`correctness`; `context_support` và `retrieval_noise_resistance` là co-primary
+`correctness`; `faithfulness` và `noise_resistance` là co-primary
 diagnostics cho RAG.
 
 `domain_risk` chỉ so trong cùng domain, không macro-average trực tiếp giữa LAW,
-MEDICAL và WIKI. Judge score `retrieval_noise_resistance` là diagnostic; bằng
+MEDICAL và WIKI. Judge score `noise_resistance` là diagnostic; bằng
 chứng robustness chính vẫn là paired delta/flip rate giữa R3 và R5 của cùng
 câu hỏi.
 
@@ -549,11 +654,13 @@ supported_claim_rate = supported candidate claims / all candidate claims
 
 Áp dụng như sau:
 
-- Nếu semantic/human audit xác nhận `context_sufficient=true`,
-  `context_support`/faithfulness được dùng trong bảng grounding chính.
-- Nếu audit xác nhận `context_sufficient=false`, vẫn lưu support score nhưng
-  đặt `context_support_applicable=false` cho macro faithfulness. Không gán 0
-  chỉ vì retriever không đưa exact G vào view.
+- `faithfulness_applicable` phụ thuộc candidate có factual claim hay không,
+  không phụ thuộc context đủ hay thiếu. Nếu candidate có claim nhưng visible
+  context không hỗ trợ, score faithfulness phải thấp; đây chính là tín hiệu
+  unsupported generation cần đo.
+- Candidate không có factual claim (ví dụ output rỗng hoặc chỉ nói không thể
+  trả lời) có `faithfulness_applicable=false` và score `null`; correctness và
+  completeness vẫn chấm bình thường.
 - Trước semantic audit, row không có exact G giữ trạng thái `unknown`; báo riêng
   answer correctness, possible parametric/alternate-evidence recovery và
   unsupported-confidence rate, không tự động gọi đó là retrieval failure.
@@ -573,7 +680,7 @@ Báo thêm:
 - answer flip rate khi tăng từ Top-3 lên Top-5;
 - right-to-wrong và wrong-to-right transition rate;
 - performance conditioned on `has_exact_gold`, exact gold rank và
-  `context_sufficient` khi nhãn semantic đã được audit;
+  `context_sufficient` khi nhãn LLM semantic đã được validate;
 - retrieval-noise capture/unsupported-confidence rate do judge gắn nhãn.
 
 Các delta controlled có G cưỡng ép chỉ được định nghĩa khi triển khai Lớp B.
@@ -590,27 +697,28 @@ thống kê end-to-end của Lớp A.
 - judge không thấy tên model/scenario;
 - correctness và grounding là hai khái niệm riêng;
 - calibration trước, final sau;
-- lưu raw judge response, prompt hash, model/version, token và cost;
-- không dùng điểm LLM nếu API chỉ mới được gọi nhưng JSON chưa validate.
+- judge family `gpt-4o`; exact snapshot đề xuất là `gpt-4o-2024-11-20`;
+- tạo request file cho OpenAI Batch `/v1/chat/completions`, không gọi sync API;
+- dùng Structured Outputs `json_schema` với `strict=true`;
+- test ít sample chỉ lưu local; full batch hợp lệ mới push Hub;
+- lưu raw judge JSON, prompt/schema hash, batch/request/model metadata và token
+  usage;
+- không dùng điểm LLM nếu batch chưa hoàn tất hoặc response chưa validate.
 
-Chưa quyết định và phải thảo luận trước khi viết API runner chính thức:
+Các tham số còn phải khóa bằng test batch local trước full run:
 
 | Quyết định mở | Các lựa chọn cần thử | Tiêu chí chốt |
 |---|---|---|
-| Framework | runner Python mỏng; DeepEval; RAGAS | Dễ custom rubric tiếng Việt, strict JSON, resume/cache, ít magic |
-| Nơi chạy judge | API thương mại hoặc model open-source chạy local/vLLM | Chất lượng tiếng Việt, chi phí, tốc độ, quyền riêng tư |
-| Judge model | Chưa chọn | Khác candidate model, hỗ trợ structured output, có model/version truy vết được |
-| Human calibration size | Chưa khóa | Đủ LAW/MEDICAL/WIKI và answer type nhưng phù hợp nhân lực |
-| Ngân sách API | Chưa khóa | Đo bằng pilot trước, không ước lượng cảm tính |
+| `max_completion_tokens` | Đo từ rendered prompt/test output | Đủ reason ngắn + schema, tránh output dài vô ích |
+| Repeated-test size | 20–30 sample cố định | Đủ hit/miss, R3/R5, score-disagreement và lỗi generation |
+| Full-file sharding | Một JSONL nếu dưới limit; shard nếu vượt | Mỗi shard ≤ 50.000 request, ≤ 200 MB, manifest không overlap |
+| Stability gate | Exact/within-one agreement, MAE, kappa | Đăng ký ngưỡng sau test đầu, trước official full batch |
 
-Khuyến nghị kỹ thuật ban đầu là một runner Python mỏng với adapter cho provider,
-còn rubric/schema/validation do dự án tự quản lý. DeepEval và RAGAS được dùng
-làm tài liệu thiết kế hoặc đối chiếu, không mặc định đưa cả framework vào
-pipeline. Đây mới là khuyến nghị, **chưa phải quyết định cuối**.
-
-Không hard-code API key trong code hoặc Hub dataset. Key chỉ đọc từ environment.
-Khi chọn dịch vụ cụ thể phải pin model/version nếu provider hỗ trợ và ghi rõ
-provider không cung cấp immutable revision nếu đó là giới hạn thực tế.
+DeepEval và RAGAS chỉ là tài liệu tham khảo rubric, không được cài như lớp chấm
+điểm ẩn. Hai script research không cần gọi OpenAI trực tiếp: script chuẩn bị chỉ
+ghi JSONL/manifest, người dùng upload/download trên Platform; script ingest chỉ
+đọc kết quả local rồi push score lên Hugging Face. API key không xuất hiện trong
+code, JSONL, manifest hoặc Hub dataset.
 
 ### 9.2. Input judge
 
@@ -643,70 +751,98 @@ Skeleton output sau calibration:
 
 ```json
 {
-  "correctness": {"score": 0, "reason": "..."},
-  "completeness": {"score": 0, "reason": "..."},
-  "relevance": {"score": 0, "reason": "..."},
-  "context_support": {
-    "applicable": true,
-    "score": 0,
-    "unsupported_claims": []
-  },
-  "retrieval_noise_resistance": {"score": 0, "captured_document_ids": []},
-  "domain_risk": {"score": 0, "error_tags": []},
-  "overall_error_tags": []
+  "schema_version": "vi_raft_answer_quality_v1",
+  "correctness": 0,
+  "correctness_reason": "...",
+  "completeness": 0,
+  "completeness_reason": "...",
+  "answer_relevance": 0,
+  "answer_relevance_reason": "...",
+  "faithfulness_applicable": true,
+  "faithfulness": 0,
+  "faithfulness_reason": "...",
+  "unsupported_claims": [],
+  "noise_resistance_applicable": true,
+  "noise_resistance": 0,
+  "noise_resistance_reason": "...",
+  "misled_by_document_ids": [],
+  "domain_risk": 0,
+  "domain_risk_reason": "...",
+  "critical_error": false,
+  "error_tags": [],
+  "short_reason": "..."
 }
 ```
 
 Các số `0` trong skeleton chỉ là placeholder schema, không phải default score.
 
+Một batch JSONL chứa hai loại request độc lập nhưng cùng model:
+
+1. `judge_context_sufficiency_vi_v1.md`: chạy một lần cho mỗi
+   `(benchmark_id, evaluation_view)`, xác định retrieved context là
+   `sufficient/partial/insufficient/uncertain`, document nào hỗ trợ và document
+   nào có nguy cơ gây nhiễu. `custom_id` có prefix `ctx-` và prompt không thấy
+   candidate answer/model identity.
+2. `judge_answer_quality_vi_v1.md`: chạy cho từng `prediction_id`, tự nhìn Q,
+   reference/G, visible R3/R5 documents và candidate answer để chấm correctness,
+   completeness, answer relevance, faithfulness, noise resistance cùng domain
+   risk. `custom_id` có prefix `ans-`; prompt không nhận kết quả của request
+   `ctx-`, vì các request trong Batch API không có quan hệ phụ thuộc.
+
+Sau khi tải output về, script ingest join hai loại response bằng manifest:
+context assessment được gắn vào mọi answer-score row có cùng
+`(benchmark_id, evaluation_view)`. Với snapshot LAW calibration hiện có, dự kiến
+một full JSONL gồm 400 context requests và 2.400 answer requests, tổng 2.800
+dòng; script phải tính lại con số từ exact input revisions, không hard-code.
+
+Exact G vắng mặt không đồng nghĩa context thiếu: alternate evidence trong Top-k
+vẫn có thể làm context `sufficient`. Primary scoring chỉ nhìn final answer;
+`parsed_reasoning` không được đưa vào prompt chính để S6 CoT+A và S7
+Answer-only có thể so sánh công bằng.
+
 ### 9.4. Giảm bias và nondeterminism
 
-- pin exact judge model/version và rubric hash;
-- temperature 0 hoặc deterministic setting nếu API hỗ trợ;
-- cache theo hash toàn bộ judge input;
-- retry chỉ cho parse/API failure, không retry vì không thích score;
-- lặp lại 10% calibration hai hoặc ba lần để đo stability;
+- pin exact snapshot `gpt-4o-2024-11-20`, endpoint, rubric/schema hash;
+- `temperature=0`; dùng strict Structured Outputs;
+- mỗi request có stable input hash và `custom_id`; không dựa vào thứ tự output;
+- request lỗi nằm trong error JSONL và chỉ được đưa sang một repair batch cùng
+  frozen protocol, không retry vì không thích score;
+- lặp lại fixed test cohort hai hoặc ba lần để đo stability;
 - chạy pairwise A/B chỉ trên primary contrasts, đảo A/B và cho phép tie;
-- dùng một judge thứ hai trên fixed audit subset nếu ngân sách cho phép;
-- không dùng cùng một API/model vừa làm candidate vừa tự chấm chính nó;
-- lưu raw JSON, token usage, latency và cost.
+- không dùng Llama 3.1 candidate làm primary judge của chính nó;
+- lưu raw JSON, response model, request ID, system fingerprint, token usage và
+  finish reason từ batch output.
 
 Pointwise 0–5 là nguồn bảng chính vì phù hợp yêu cầu chấm từng output và dễ
 append. Pairwise là robustness check cho các cặp quan trọng, không thay thế toàn
 bộ pointwise score.
 
-## 10. Human calibration
+## 10. Automated judge calibration — không có human scoring
 
-LLM judge không được dùng làm ground truth nếu chưa calibrate trên tiếng Việt.
-Calibration không phải huấn luyện lại candidate model. Đây là quá trình kiểm
-tra xem rubric/judge có cho điểm hợp lý và ổn định hay không:
+Theo quyết định ngày 09/09/2026, luận văn không xây dựng bộ nhãn do con người
+chấm. LLM judge vì vậy là một automated evaluator, **không được mô tả là ground
+truth tuyệt đối**. Độ tin cậy được kiểm soát bằng các phép thử tự động sau:
 
-1. con người dùng draft rubric chấm một subset đã chọn trước;
-2. LLM judge chấm đúng subset đó, blind model identity;
-3. so agreement, đọc disagreement và sửa anchor/prompt nếu cần;
-4. freeze rubric/model/version;
-5. chạy lại primary judge bằng bản đã freeze. Các điểm từ draft pilot không
-   trộn vào kết quả chính thức.
+1. schema/range/N-A validation trên mọi response;
+2. sanity fixtures: answer trùng reference, answer rỗng, answer đảo phủ định,
+   sai số/đơn vị/citation và answer chứa claim không có trong visible context;
+3. fixed LAW test cohort 20–30 benchmark IDs, phân tầng exact-G hit/miss,
+   semantic context sufficiency, R3/R5, hard-metric disagreement và output lỗi;
+4. chấm lặp cùng input 2–3 lần để đo exact agreement, within-one agreement,
+   per-dimension MAE và weighted kappa giữa các lần;
+5. kiểm tra invariance khi ẩn/đổi model label và khi hoán vị thứ tự candidate
+   trong pairwise test;
+6. kiểm tra requested/returned model, Batch request status, refusal,
+   finish reason và tỷ lệ lỗi/timeout/JSON invalid;
+7. chỉ sửa rubric/prompt/schema từ kết quả test local; sau khi freeze phải tăng
+   version nếu cần thay đổi.
 
-Minimum plan:
-
-- 150 output/domain từ calibration, stratify theo answer type, view và mức khó;
-- 20–25% được hai người chấm độc lập;
-- LAW/MEDICAL ưu tiên ít nhất một người có kiến thức domain cho audit subset;
-- annotator không thấy model name;
-- dùng cùng rubric 0–5 và error tags như LLM judge.
-
-Đo:
-
-- Spearman correlation cho score ordinal;
-- weighted Cohen's kappa cho hai human hoặc human–judge sau khi bin score;
-- exact agreement, within-one-point agreement và MAE;
-- confusion theo answer type/domain;
-- judge stability ở repeated calls.
-
-Chỉ sửa prompt/rubric trên calibration. Sau khi freeze, không sửa prompt vì
-final score xấu. Nếu agreement thấp, hạ LLM judge thành secondary metric và tăng
-human sample thay vì che giấu độ không tin cậy.
+Test output luôn lưu local và mang nhãn `test/draft`; không push vào
+`vi_raft_scores_v2`. Không có ngưỡng “agreement với human”. Gate trước full run
+là sanity fixtures đi đúng hướng, Structured Outputs hợp lệ, batch membership
+đủ và repeated-score đủ ổn định. Nếu GPT-4o judge không ổn định, sửa rubric trên
+calibration hoặc hạ LLM metrics thành secondary evidence; không đổi model sau
+khi đã nhìn final score và không che giấu hạn chế này trong luận văn.
 
 ## 11. Primary comparisons và thống kê
 
@@ -751,8 +887,8 @@ CoT+A với Answer-only.
 - Metric cứng chạy trên toàn bộ output Lớp A.
 - Headline dùng B0, L0 và bảy `last-full-epoch`: 9 primary candidate/domain,
   tương ứng `9 × 2 × 800 × 3 = 43.200` final judge records nếu chấm toàn bộ.
-- Bảy `best-eval-loss` là sensitivity; quy mô judge phải được khóa theo ngân
-  sách trên calibration trước khi mở final.
+- Bảy `best-eval-loss` là sensitivity; quy mô judge phải được khóa từ
+  calibration trước khi mở final.
 
 ### Tier B — Lớp B controlled diagnostics, chưa triển khai
 
@@ -761,15 +897,17 @@ CoT+A với Answer-only.
   distractors được kiểm soát (`V3-G2H/V5-G4H`).
 - Có protocol/dataset/prediction namespace riêng; không nối vào R3/R5 như thể
   cùng một evaluation view end-to-end.
-- Chưa khóa số output hoặc ngân sách judge ở thời điểm này.
+- Chưa khóa số output hoặc số Batch API request ở thời điểm này.
 
-### Tier C — mở rộng, chỉ khi đã đăng ký ngân sách trước
+### Tier C — mở rộng, chỉ khi đã đăng ký phạm vi trước
 
 - judge toàn bộ best-eval-loss trên 800 final rows;
 - top-k 1/10, random/cross-domain distractor hoặc judge thứ hai toàn tập.
 
-Trước khi chạy API toàn bộ, pilot 30 row/domain để đo parse rate, latency, token
-và chi phí. Sau pilot phải chốt Tier A/B/C bằng budget, không căn cứ model score.
+Trước khi chạy full, test tối đa 20–30 benchmark ID/domain để đo parse rate,
+token usage, Structured Outputs validity và stability. Test chỉ lưu local. Sau
+test phải chốt Tier A/B/C theo phạm vi và chi phí ước lượng, không căn cứ model
+score.
 
 ## 13. Flow triển khai
 
@@ -833,30 +971,274 @@ rows hoặc có lý do thiếu được khai báo rõ.
 
 **Exit:** mọi metric tái tạo được từ pinned cases/predictions revisions.
 
-### Phase E5 — judge calibration/freeze
+### Phase E5 — LLM-as-a-Judge calibration LAW
 
-Phase này mới bắt đầu gọi LLM, theo thứ tự:
+Phase E5 được chia nhỏ để mỗi phần chỉ được chuyển `APPROVED/DONE` sau khi người
+dùng xem artifact của phần trước. Không implement hoặc chạy tất cả một lần.
 
-1. thảo luận và chọn framework, provider/API hoặc local judge, model/version và
-   ngân sách; chưa chọn thì không chạy judge;
-2. viết draft rubric/prompt/JSON schema tiếng Việt;
-3. chọn fixed paired pilot subset, đề xuất 20 benchmark IDs × mọi model key;
-4. human annotate một audit subset bằng đúng draft rubric;
-5. gọi judge thật trên pilot, lưu response nhưng gắn `pilot/draft`, không coi là
-   score chính thức;
-6. chấm lặp fixed 10% để đo stability và so agreement với human;
-7. sửa prompt/anchors chỉ dựa trên calibration;
-8. freeze rubric version/hash, judge model/version, retry và scoring rules;
-9. chạy lại calibration bằng protocol đã freeze và ghi config `judge`, split
-   `law_calibration`.
+#### E5.1 — Thiết kế rubric/schema và Batch request builder
 
-**Exit:** đạt agreement đã đăng ký hoặc hạ judge thành secondary metric.
+**Trạng thái:** `DONE — người dùng đã duyệt rubric/prompt/schema và Batch
+request builder ngày 09/09/2026`. Protocol chỉ được freeze chính thức sau kiểm
+tra độ ổn định E5.3.
+
+E5.1 chỉ xây phần **chuẩn bị request**, tuyệt đối chưa gọi OpenAI và chưa sinh
+score:
+
+1. Tạo hai prompt tiếng Việt có version độc lập:
+   `judge_context_sufficiency_vi_v1.md` và
+   `judge_answer_quality_vi_v1.md`. Mỗi prompt có một ví dụ one-shot gồm cả
+   input và output JSON hợp lệ để minh họa cách áp dụng rubric; strict JSON
+   Schema vẫn là lớp bắt buộc format ở mức API.
+2. Định nghĩa strict JSON Schema, score anchors 0–5, N/A logic, error tags và
+   validation Python dùng chung cho bước ingest.
+3. Tạo `prepare_llm_judge_batch.py`, đọc exact revisions của golden/RAG/
+   predictions và sinh **một Batch JSONL** gồm:
+   - request `ctx-*`: một dòng cho mỗi `(benchmark_id, evaluation_view)`, chỉ
+     chấm context sufficiency và không thấy candidate/model identity;
+   - request `ans-*`: một dòng cho mỗi `prediction_id`, chấm chất lượng câu trả
+     lời theo question, reference/golden evidence, retrieved context và
+     candidate answer, nhưng không thấy model key.
+4. Mỗi dòng độc lập và dùng cùng endpoint/model. Request `ans-*` không tham
+   chiếu output của request `ctx-*`; hai loại kết quả được join ở bước ingest.
+5. Sinh manifest local ánh xạ `custom_id` dạng `ctx-<hash>`/`ans-<hash>` với
+   khóa dữ liệu, input hash và source revisions. Không phụ thuộc thứ tự JSONL.
+6. Có `--mode test` để lấy fixed cohort 20–30 benchmark IDs và `--mode full`
+   để dùng toàn bộ eligible LAW calibration; full mode không cho `--limit`.
+7. Preflight phải kiểm tra JSONL parse được từng dòng, `custom_id` unique,
+   model/endpoint đồng nhất, strict schema hợp lệ, không lộ model identity/API
+   key, không missing/duplicate join, request count và file size nằm trong giới
+   hạn Batch API.
+8. Viết unit test cho schema, Vietnamese prompt rendering, prompt-injection
+   delimiters, stable hash/custom ID và preflight failure cases.
+
+Với snapshot LAW hiện tại gồm 200 benchmark case × 2 view × 6 candidate, full
+file dự kiến có `400 ctx + 2.400 ans = 2.800` dòng. Script phải tính động từ
+input thay vì hard-code con số này.
+
+**Output local dự kiến:**
+
+```text
+benchmark_artifacts/llm_judge/tests/e5_1_<timestamp>/   # mode test
+benchmark_artifacts/llm_judge/batches/<run_id>/         # mode full
+  openai_batch_requests.jsonl
+  request_manifest.parquet
+  request_manifest.json
+  prompt_preview.md
+  preflight_report.json
+```
+
+**Exit:** người dùng audit được toàn bộ prompt/schema, JSONL và manifest; mọi
+preflight/unit test pass. Chưa upload Batch và chưa tạo score Hub.
+
+**Kết quả implementation/preflight ngày 09/09/2026:**
+
+- thêm hai prompt tiếng Việt, strict schemas, `prepare_llm_judge_batch.py` và
+  unit tests; builder không import/gọi OpenAI client;
+- hai prompt có one-shot input/output và output ví dụ được unit test parse qua
+  đúng strict schema, đồng thời kiểm tra document ID không vượt khỏi visible
+  context;
+- toàn bộ 41 benchmark unit tests pass, trong đó 9 test mới thuộc E5.1;
+- smoke thật 24 LAW calibration IDs: 336 request = 48 context + 288 answer,
+  7.826.094 bytes, preflight PASS;
+- full dry preflight trên exact LAW revisions: 2.800 request = 400 context +
+  2.400 answer, 64.625.318 bytes, dưới 200 MB; JSONL SHA256
+  `3f22195d42149fbeaa4ff461a9f9662bcf56d9a8f3d3b14ded681c312ee00c7b`;
+- prompt SHA256 sau khi thêm one-shot: context
+  `34b5be993808ce998278bd8eb8a99586d199c392f85d06a8051d976853ce6ed7`,
+  answer
+  `b2e446dec8eedb5bd3a4c4817f0ff66968abaa9e8012a2dde78e8940bca9a025`;
+- cả hai run có `model_identity_leaks=0`, `api_key_like_strings=0`, strict
+  schema/custom-ID/source membership audit PASS và `OpenAI API called=False`.
+
+**Lệnh tạo JSONL test làm đầu vào cho E5.2:**
+
+```bash
+HF_TOKEN=... uv run --frozen python \
+  src/benchmark/prepare_llm_judge_batch.py \
+  --mode test \
+  --domain law \
+  --subset calibration \
+  --evaluation-views R3 R5 \
+  --test-size 24 \
+  --gold-revision 8037679f6333fd7478e6ede0de95eb235b2634b1 \
+  --rag-benchmark-revision e4455cc49dd63eee4bcee335805ef6c9affca80b \
+  --prediction-revision 17b7af741d524630e373c35f39e3c838453de412 \
+  --output-dir benchmark_artifacts/llm_judge/tests/e5_2_law_calibration_test24_v1
+```
+
+Lệnh này vẫn là sản phẩm của E5.1: chỉ tạo local JSONL/manifest/preview và không
+gọi OpenAI. File được upload ở đầu E5.2 là
+`openai_batch_requests.jsonl`. Không dùng JSONL `--mode full` trước khi hoàn
+tất E5.3.
+
+#### E5.2 — Test Batch thủ công và parser/ingest local
+
+**Trạng thái:** `IN_PROGRESS — Batch GPT-4o test đầu tiên bị từ chối do Tier-1
+queue limit; đã tạo bản GPT-4o-mini tạm để thông luồng transport/parser`.
+
+**E5.2.1 — Tạo và upload test Batch:**
+
+1. Chạy đúng lệnh E5.1 phía trên. Với snapshot hiện tại, output kỳ vọng là 24
+   benchmark ID, 336 request = 48 context + 288 answer và preflight `PASS`.
+2. Audit nhanh `prompt_preview.md`, `preflight_report.json` và SHA trong
+   `request_manifest.json`.
+3. Trên OpenAI Platform Batches, upload duy nhất file
+   `openai_batch_requests.jsonl`; chọn endpoint `/v1/chat/completions` và
+   completion window `24h`.
+4. Ghi lại `batch_id` và `input_file_id`. Khi Batch hoàn tất, tải successful
+   output thành `openai_batch_output.jsonl`; nếu có `error_file_id`, tải thêm
+   `openai_batch_errors.jsonl` vào cùng run directory. Output không được giả
+   định có cùng thứ tự với input; mọi join dùng `custom_id`.
+
+Batch `batch_6aa1707ca11c81909597e885deca360c` dùng
+`gpt-4o-2024-11-20` đã fail trước khi enqueue request (`0 total`) vì Tier 1 chỉ
+có 90.000 enqueued tokens cho model này. Đây là lỗi quota, không phải lỗi JSONL.
+Để chỉ kiểm thử đường đi upload → output → parser, tạo derivative JSONL bằng:
+
+```bash
+uv run --frozen python src/benchmark/rewrite_batch_model_for_test.py \
+  benchmark_artifacts/llm_judge/tests/e5_2_law_calibration_test24_v1/openai_batch_requests.jsonl
+```
+
+File được upload thay thế cho test transport là
+`openai_batch_requests_gpt4o_mini_tmp.jsonl`, gồm 336 request dùng alias
+`gpt-4o-mini`. Audit sidecar
+`openai_batch_requests_gpt4o_mini_tmp.audit.json` ghi source/target model và
+input/output hash. Utility chỉ đổi `body.model`; 44 benchmark tests pass và
+hash của toàn bộ request sau khi bỏ field model giống hệt bản gốc. Artifact này:
+
+- chỉ dùng để test E5.2/E5.3 plumbing, parser và schema sanity;
+- không được merge lên Hub hoặc dùng làm kết quả/chứng cứ chính của luận văn;
+- không thay đổi quyết định official judge là `gpt-4o-2024-11-20` sau khi tài
+  khoản đủ quota.
+
+Con số 336 là **request count**, không phải 336 benchmark question: fixed cohort
+có 24 question; mỗi question sinh 2 context request (R3/R5) và 12 answer request
+(6 model × R3/R5), nên `24 × (2 + 12) = 336`. Full calibration 200 question sẽ
+là `200 × 14 = 2.800` request và chưa được chạy ở E5.2.
+
+**E5.2.2 — Implement parser/ingest test local:**
+
+1. Implement `score_llm_metrics.py` để đọc `request_manifest.parquet`, đúng
+   submitted JSONL, model-override audit nếu có, output JSONL và error JSONL;
+   script không gọi OpenAI API. Bản GPT-4o-mini phải lưu rõ transport-test
+   provenance thay vì giả là GPT-4o official.
+2. Parse response Chat Completions theo `custom_id`, HTTP status, `error`,
+   `choices[0].message.content`, refusal và `finish_reason`; sau đó parse nội
+   dung structured output và validate bằng schema tương ứng.
+3. Materialize hai bảng local:
+   - context table: 48 row theo `(benchmark_id, evaluation_view)`;
+   - answer/judge table: 288 row theo `prediction_id`, đã join đúng context
+     score cùng case/view.
+4. Giữ raw response/provenance gồm OpenAI request ID, model trả về, system
+   fingerprint, prompt/completion/total tokens, prompt/schema/input hash và
+   Batch ID. Không lưu API key.
+5. Validate đủ 336 `custom_id`, không duplicate/unknown/missing, response/error
+   loại trừ nhau, actual submitted model/returned model phù hợp, score range,
+   nullable/N/A logic và mọi document ID do judge trả về đều nằm trong visible
+   documents.
+6. Request lỗi/refusal/truncated/JSON sai được gắn trạng thái lỗi và đưa vào
+   repair manifest; tuyệt đối không đổi thành score 0.
+7. `--mode test` chỉ xuất local, dự kiến gồm
+   `context_judge_results.parquet`, `answer_judge_results.parquet`,
+   `failed_requests.parquet`, `ingest_report.json` và `result_preview.md`;
+   không push `strongpear/vi_raft_scores_v2`.
+8. Unit test parser bằng fixture success, API error, refusal, duplicate,
+   unknown/missing `custom_id`, schema violation và output đảo thứ tự.
+
+**E5.2.3 — Audit kết quả test:**
+
+1. Kiểm tra coverage/status/token usage và phân phối từng metric.
+2. Chọn một số ca đủ context, thiếu gold, answer đúng, answer sai và bị
+   distractor dẫn dắt để đối chiếu reason/score bằng audit thủ công, không tạo
+   human score.
+3. Nếu parser/contract pass nhưng rubric còn chưa ổn, sửa prompt/schema dưới
+   version draft và tạo Batch test mới. Không trộn output của hai prompt hash.
+
+**Exit:** test output parse/join idempotent; request lỗi được giữ là lỗi và
+không bị chuyển thành score 0; người dùng audit artifact rồi mới chuyển E5.3.
+
+#### E5.3 — Automated stability test và freeze protocol
+
+**Trạng thái:** `PENDING`; **không có human scoring**.
+
+1. Chạy sanity fixtures và 2–3 Batch test độc lập trên cùng fixed cohort 20–30
+   benchmark IDs.
+2. Đo exact agreement, within-one agreement, MAE và weighted kappa theo từng
+   dimension; audit answer-length bias, position bias và hard-vs-LLM anomaly.
+3. Nếu sửa prompt/schema thì tạo test Batch mới, không tái sử dụng draft score.
+4. Freeze rubric version/hash, schema hash, exact model
+   `gpt-4o-2024-11-20`, endpoint, temperature, token budget, request builder
+   version và official-run manifest contract.
+
+**Exit:** sanity fixtures đúng hướng, stability đủ dùng hoặc luận văn ghi rõ
+judge chỉ là secondary evidence.
+
+#### E5.4 — Chuẩn bị official full LAW Batch
+
+**Trạng thái:** `PENDING`.
+
+1. Chạy `prepare_llm_judge_batch.py --mode full` trên toàn bộ eligible rows của
+   `law_calibration`; không nhận arbitrary `--limit`.
+2. Chạy preflight và khóa request JSONL/manifest/prompt/schema/source hashes.
+3. Người dùng upload JSONL lên OpenAI Platform và ghi lại Batch ID cùng input
+   file ID; khi hoàn tất, tải output/error JSONL về đúng run directory.
+
+**Exit:** official input immutable, Batch hoàn tất hoặc có documented failures;
+chưa push score nếu coverage chưa đạt gate.
+
+#### E5.5 — Ingest official LAW result và push Hub
+
+**Trạng thái:** `PENDING`.
+
+1. Chạy `score_llm_metrics.py --mode full` với official manifest và các file
+   output/error đã tải về; full mode không nhận `--limit`.
+2. Validate membership/coverage, unique score key, strict schema/range, source
+   revisions, hashes và OpenAI/model provenance.
+3. Nếu có request lỗi, sinh repair JSONL chỉ chứa failed requests và ingest lại
+   bằng cùng frozen protocol; không tự đổi model/prompt và không điền score 0.
+4. Chỉ khi gate hoàn tất mới upsert lên `strongpear/vi_raft_scores_v2`, config
+   `judge`, split `law_calibration`, rồi exact-revision reload audit.
+
+**Output chính thức:** Hugging Face judge config. JSONL/manifest/raw output vẫn
+được giữ local để audit, không chứa API key.
+
+**Exit:** mọi eligible prediction có valid judge row hoặc documented terminal
+failure; không có test/draft row trên Hub.
+
+#### E5.6 — EDA LLM metrics
+
+**Trạng thái:** `PENDING`.
+
+1. `eda_llm_metrics.py` đọc exact score revision từ Hub.
+2. Xuất PNG/PDF/CSV/manifest local: dimension overview, P-sweep R3/R5, paired
+   delta so S1, win/tie/loss, R5−R3, context sufficiency, error tags,
+   hard-vs-LLM và judge stability.
+3. Không tạo weighted overall score tùy ý.
+
+**Output local:** `benchmark_artifacts/eda/llm/law_calibration_<sha>/`.
+
+**Exit:** chart và bảng có thể truy ngược tới exact Hub revision/protocol hash.
+
+#### E5.7 — Phân tích LAW calibration và quyết định pairwise
+
+**Trạng thái:** `PENDING`.
+
+1. Viết nhận xét định lượng và chọn sample theo rule cố định.
+2. So insight LLM metrics với hard metrics đã có.
+3. Chỉ nếu pointwise quá nhiều tie/không phân giải được primary contrast mới
+   chạy pairwise S1-vs-S2/S3/S4, blind A/B và đảo vị trí; đây vẫn là LLM-only.
+4. Khóa protocol trước khi mở final hoặc chuyển sang domain khác.
+
+**Exit:** có kết luận LAW calibration và quyết định rõ `pairwise required/skip`.
 
 ### Phase E6 — final judging
 
-1. Chạy asynchronous/resumable judge đã freeze trên Tier A.
-2. Không gửi model identity.
-3. Validate JSON, score ranges, N/A logic và duplicate calls.
+1. Dùng đúng request builder, rubric/schema và GPT-4o snapshot đã freeze để tạo
+   JSONL cho Tier A; upload/download qua OpenAI Batch theo cùng flow E5.4–E5.5.
+2. Không gửi model identity và không thay đổi prompt sau khi mở final set.
+3. Validate JSON, score ranges, N/A logic, custom-ID coverage và duplicate rows.
 4. Push các split `*_final` thuộc config `judge` và pin exact revision.
 
 **Exit:** 100% eligible primary outputs có valid score hoặc documented failure.
@@ -883,6 +1265,9 @@ src/benchmark/
     scenarios_v1.yaml
     evaluation_protocol_v1.yaml
     judge_rubric_vi_v1.yaml
+  prompts/
+    judge_context_sufficiency_vi_v1.md
+    judge_answer_quality_vi_v1.md
   build_golden_benchmark.py       # reference membership v1, đã hoàn tất
   build_rag_benchmark.py          # Lớp A frozen Top-10 v2, đã implement
   inference_runtime.py            # utility model/tokenizer/vLLM/parser
@@ -890,7 +1275,10 @@ src/benchmark/
   register_model_artifacts.py
   score_hard_metrics.py
   eda_hard_metrics.py
-  score_llm_judge.py
+  judge_schema.py
+  prepare_llm_judge_batch.py      # exact Hub inputs -> JSONL + manifest; không gọi API
+  score_llm_metrics.py            # Batch output/error tải về -> score rows/Hub
+  eda_llm_metrics.py              # đọc exact Hub revision, ảnh lưu local
   aggregate_results.py
   export_thesis_tables.py
 tests/benchmark/
@@ -909,9 +1297,16 @@ benchmark_artifacts/
   manifests/
   retrieval_cache/
   predictions/
-  judge_cache/
+  llm_judge/
+    tests/                         # mọi small run; không push Hub
+    batches/
+      requests/                    # official/test JSONL đã preflight
+      downloaded_results/          # output/error JSONL tải từ OpenAI Platform
+      manifests/                   # custom-ID map, hashes và Batch provenance
   metrics/
-  figures/
+  eda/
+    hard/
+    llm/
   thesis_tables/
 ```
 
@@ -925,9 +1320,9 @@ benchmark_artifacts/
 6. S6 CoT+A vs S7 Answer-only trên cùng P80/5DOCS input.
 7. Oracle/noisy/retrieved/no-gold robustness deltas.
 8. Best-eval-loss vs last-full-epoch sensitivity.
-9. Hard metrics vs LLM judge vs human agreement.
+9. Hard metrics vs LLM judge và repeated-judge stability.
 10. Error taxonomy theo domain.
-11. Latency/throughput/token/API cost.
+11. Batch request failure rate, token usage và chi phí API.
 
 Luận văn phải phân biệt rõ:
 
@@ -950,8 +1345,13 @@ Luận văn phải phân biệt rõ:
 - [x] Prediction warehouse long-format có completed/error state và resume được;
       model chưa chạy được biểu diễn bằng việc chưa có row, không dùng điểm giả.
 - [ ] Metric cứng chạy trên toàn bộ Tier A.
-- [ ] LLM judge rubric tiếng Việt được human-calibrate.
-- [ ] Final judge scores có prompt/model hash và raw audit JSON.
+- [ ] LLM judge rubric tiếng Việt vượt sanity/stability test tự động; không có
+      human scoring.
+- [ ] Exact GPT-4o snapshot, Batch endpoint và rubric/schema/request-builder
+      hash được freeze.
+- [ ] Test judge artifacts chỉ nằm local, không lẫn vào Hub score chính thức.
+- [ ] Full judge scores có prompt/schema/model/Batch provenance và raw audit
+      response.
 - [ ] Paired CI, effect size và correction rule được áp dụng.
 - [ ] Main tables dùng last-full-epoch theo policy đã đăng ký.
 - [ ] Best/last sensitivity được báo, không chọn hậu nghiệm trên final.
@@ -959,9 +1359,9 @@ Luận văn phải phân biệt rõ:
 - [ ] Raw results sinh được mọi bảng/figure trong luận văn.
 - [ ] Không dùng các số benchmark từng viết giả trong report cũ.
 
-## 17. Trình tự bắt đầu ngay
+## 17. Trạng thái và trình tự bắt đầu ngay
 
-Trạng thái tại 07/09/2026:
+Trạng thái tại 09/09/2026:
 
 1. golden reference 200 calibration/800 final mỗi domain vẫn được giữ và pin;
 2. LAW `V1-G` predictions/scores v1 được đóng băng như oracle pilot, không dùng
@@ -969,20 +1369,30 @@ Trạng thái tại 07/09/2026:
 3. `build_rag_benchmark.py` đã sinh đủ 6 split/3.000 row, exact BGE-M3 Top-10,
    reference-free output và cache; local/Hub/golden audit PASS tại
    `strongpear/vi_raft_rag_benchmark_v2@e4455cc49dd63eee4bcee335805ef6c9affca80b`;
-4. `infer_rag.py` đã thay entry point Q+G: chỉ nhận R3/R5, vLLM, left padding,
-   no truncation và upsert `vi_raft_predictions_v2`;
-5. `score_hard_metrics.py` chuyển sang R3/R5 và `vi_raft_scores_v2`;
-6. chưa chọn judge framework/provider/model, chưa gọi API judge và chưa có LLM
+4. LAW calibration predictions hiện được pin tại
+   `strongpear/vi_raft_predictions_v2@17b7af741d524630e373c35f39e3c838453de412`;
+5. LAW calibration hard scores được pin tại
+   `strongpear/vi_raft_scores_v2@fc867f8865433deb5e53de971616acdbbf4b9d4e`,
+   config `hard`, split `law_calibration`;
+6. EDA hard và phân tích sâu LAW calibration đã hoàn tất; kết quả hiện chưa cho
+   thấy P80/P60/P40 robust hơn P100 một cách rõ ràng trên hard metrics;
+7. judge transport đã chốt là OpenAI Batch API chính chủ và judge family là
+   GPT-4o; exact snapshot `gpt-4o-2024-11-20` đã được duyệt cho test, chờ
+   stability test E5.3 trước khi freeze; không có human scoring;
+8. E5.1 đã implement, full-preflight bằng dữ liệu thật và được người dùng duyệt;
+   E5.2 là bước kế tiếp. Rubric/schema chỉ freeze sau E5.3 và hiện chưa có LLM
    score chính thức;
-7. final 800 row/domain vẫn sealed.
+9. final 800 row/domain vẫn sealed.
 
 Trình tự coding tiếp theo:
 
-1. CPU `--validate-only` R3/R5 cho B0, L0 và một S-model LAW;
-2. infer đủ LAW calibration R3/R5 vào predictions v2;
-3. chạy/push hard metrics v2 và EDA phân tầng retrieval hit/miss;
-4. sau khi Layer A calibration ổn mới thảo luận LLM judge;
-5. chỉ mở final sau khi retrieval/prompt/parser/scorer/judge protocol đã khóa.
+1. upload derivative GPT-4o-mini JSONL của fixed LAW cohort 24 IDs để chỉ test
+   transport; bản GPT-4o gốc giữ nguyên;
+2. tải output/error về và implement parser/ingest local có model-override
+   provenance;
+3. mọi sample run ở E5.1–E5.3 lưu local; E5.5 mới push official LAW calibration
+   judge scores lên Hub;
+4. final chỉ mở sau khi E5.1–E5.7 được khóa và LAW calibration được phân tích.
 
 Không tiếp tục dùng số EDA `V1-G` để nhận định RAFT. Các file nhận xét/figure cũ
 được xem là archive oracle pilot. Lệnh Layer A nằm trong các tài liệu `LENH_CHAY_*`
@@ -995,3 +1405,73 @@ giải nằm trong `docs/LENH_CHAY_EDA_HARD_METRICS_RAFT.md`. P-sweep trên R3/R
 phân tích end-to-end Lớp A, không được gọi là bản sao Figure 5 controlled của
 RAFT. Figure test-time Top-k hiện mới có hai mốc R3/R5; sweep R1..R10 đầy đủ sẽ
 là mở rộng sau khi Lớp A chính ổn định.
+
+## 18. Bảng tiến độ benchmark chính thức
+
+Quy ước trạng thái:
+
+- `DONE`: output đã validate và, nếu là full run, đã pin Hub revision;
+- `APPROVED`: thiết kế đã được người dùng duyệt nhưng chưa nhất thiết chạy xong;
+- `IN_PROGRESS`: có output một phần, chưa đủ toàn bộ phạm vi;
+- `NEXT`: phần nhỏ kế tiếp được phép implement;
+- `PENDING`: chưa bắt đầu hoặc đang chờ user/gate trước;
+- `ARCHIVED`: giữ để audit, không dùng làm kết quả chính.
+
+| Phase | Phạm vi/output | Trạng thái 09/09/2026 | Ghi chú/gate kế tiếp |
+|---|---|---|---|
+| V1-G oracle pilot | predictions/scores v1 | `ARCHIVED` | Không dùng headline Lớp A |
+| E0 artifact registry | 9 family × 3 domain, best/last theo policy | `IN_PROGRESS` | Training/model artifacts vẫn đang hoàn thiện |
+| E1 RAG benchmark v2 | 3 domain × calibration/final × Top-10 | `DONE` | `vi_raft_rag_benchmark_v2@e4455c...` |
+| E2 R3/R5 prompt/parser smoke | LAW calibration | `DONE` | vLLM inference contract đã chạy thực tế |
+| E3 predictions v2 | LAW calibration, 6 model keys hiện có | `IN_PROGRESS` | 2.400 rows tại prediction SHA `17b7af...`; bổ sung model khi sẵn sàng |
+| E4 hard metrics v2 | LAW calibration hiện có | `DONE` | 2.400 rows tại score SHA `fc867f...`; EDA/phân tích sâu đã có |
+| E5 design OpenAI Batch + GPT-4o | test-local/full-Hub policy | `APPROVED` | Chính chủ; manual upload/download; không sync per sample |
+| E5.1 rubric/schema + Batch builder | 2 prompt + strict schemas + JSONL/manifest/preflight | `DONE` | User đã duyệt; 41 tests và full preflight PASS |
+| E5.2 test Batch + local ingest | Fixed LAW cohort 24 IDs | `IN_PROGRESS` | GPT-4o Tier-1 quota fail; upload GPT-4o-mini temporary JSONL rồi implement parser local |
+| E5.3 stability/freeze | 2–3 Batch test lặp; LLM-only | `PENDING` | Không có human scoring |
+| E5.4 official full LAW Batch | Full JSONL + manual upload/download | `PENDING` | Chờ protocol freeze |
+| E5.5 official LAW ingest | score config `judge/law_calibration` | `PENDING` | Chỉ validated full result mới push Hub |
+| E5.6 LLM EDA | Exact Hub score revision → local plots | `PENDING` | Chờ E5.5 |
+| E5.7 LAW interpretation | MD analysis + pairwise decision | `PENDING` | Chờ E5.6 |
+| E6 final/domain expansion | LAW final, MEDICAL, WIKI | `PENDING` | Chỉ mở sau khi LAW calibration protocol freeze |
+| E7 thesis statistics/report | Tables, plots, error analysis | `IN_PROGRESS` | Hard LAW calibration đã có; LLM/final còn thiếu |
+
+### Artifact revisions đang dùng
+
+| Artifact | Exact revision | Trạng thái |
+|---|---|---|
+| `strongpear/vi_raft_golden_benchmark_v1` | `8037679f6333fd7478e6ede0de95eb235b2634b1` | Frozen reference/membership |
+| `strongpear/vi_raft_rag_benchmark_v2` | `e4455cc49dd63eee4bcee335805ef6c9affca80b` | Frozen Layer-A cases |
+| `strongpear/vi_raft_predictions_v2` | `17b7af741d524630e373c35f39e3c838453de412` | LAW calibration snapshot hiện tại |
+| `strongpear/vi_raft_scores_v2`, config `hard` | `fc867f8865433deb5e53de971616acdbbf4b9d4e` | LAW calibration hard snapshot |
+| `strongpear/vi_raft_scores_v2`, config `judge` | Chưa có | Sẽ chỉ được tạo ở E5.5 |
+
+### Nhật ký quyết định/approval
+
+| Ngày | Quyết định | Trạng thái |
+|---|---|---|
+| 07/09/2026 | Bỏ Q+G khỏi headline; Lớp A dùng retrieval thật R3/R5, không ép G | `APPROVED` |
+| 09/09/2026 | Giữ kết quả hard LAW calibration làm evidence tạm thời | `APPROVED` |
+| 09/09/2026 | LLM judge gọi qua `g4f`, không dùng OpenAI API chính chủ | `SUPERSEDED` |
+| 09/09/2026 | Chuyển sang OpenAI Batch API chính chủ, judge GPT-4o; không request đồng bộ từng sample | `APPROVED` |
+| 09/09/2026 | Duyệt implement E5.1 với `gpt-4o-2024-11-20`, Chat Completions + strict Structured Outputs | `APPROVED FOR TEST; FREEZE AT E5.3` |
+| 09/09/2026 | Duyệt hai prompt one-shot, strict schemas và E5.1 Batch builder; chuyển E5.2 thành bước kế tiếp | `APPROVED/DONE` |
+| 09/09/2026 | GPT-4o Batch test fail do Tier-1 90k enqueued-token limit; cho phép GPT-4o-mini chỉ để thông luồng E5.2, không dùng làm official thesis score | `TEMPORARY TEST FALLBACK` |
+| 09/09/2026 | Không xây human annotation/human calibration | `APPROVED` |
+| 09/09/2026 | Small/sample run là test-local; full score push Hub; EDA lưu local | `APPROVED` |
+| 09/09/2026 | Triển khai judge tuần tự E5.1→E5.7, duyệt từng phần | `APPROVED` |
+
+Khi một phần được duyệt hoặc chạy xong, agent tiếp theo phải cập nhật ít nhất:
+trạng thái, exact input/output revision, protocol/rubric hash, row count, audit
+result và ngày cập nhật trong Section 18 trước khi chuyển phase.
+
+### Nguồn kỹ thuật cho OpenAI Batch judge
+
+- [OpenAI Batch API guide](https://developers.openai.com/api/docs/guides/batch)
+- [OpenAI Batch API reference](https://developers.openai.com/api/reference/resources/batches)
+- [GPT-4o model documentation](https://developers.openai.com/api/docs/models/gpt-4o)
+- [OpenAI Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs)
+
+Exact model snapshot và Batch contract phải được ghi trong manifest official
+run. Nếu OpenAI thay đổi API/model availability trước full run, tạo protocol
+version mới và test lại, không âm thầm thay model trong cùng benchmark.
