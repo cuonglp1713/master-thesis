@@ -322,7 +322,8 @@ def validate_scores(scores: Dataset, args: argparse.Namespace) -> dict[str, obje
     model_metadata: dict[str, tuple[str, str, str]] = {}
     protocol_values: set[str] = set()
     prediction_revisions: set[str] = set()
-    benchmark_revisions: set[str] = set()
+    gold_revisions: set[str] = set()
+    rag_benchmark_revisions: set[str] = set()
 
     bounded_metrics = [
         "normalized_exact_match",
@@ -371,7 +372,8 @@ def validate_scores(scores: Dataset, args: argparse.Namespace) -> dict[str, obje
                 raise ValueError(f"{label}: {metric} ngoài [0,1].")
         protocol_values.add(row["hard_metric_protocol"])
         prediction_revisions.add(row["prediction_dataset_revision"])
-        benchmark_revisions.add(row["gold_revision"])
+        gold_revisions.add(row["gold_revision"])
+        rag_benchmark_revisions.add(row["rag_benchmark_revision"])
 
     sizes = Counter({f"{model}@{view}": len(ids) for (model, view), ids in membership.items()})
     expected = EXPECTED_ROWS_PER_MODEL[args.subset]
@@ -403,7 +405,8 @@ def validate_scores(scores: Dataset, args: argparse.Namespace) -> dict[str, obje
         "rows_by_model_view": dict(sorted(sizes.items())),
         "hard_metric_protocol": sorted(protocol_values),
         "prediction_revisions": sorted(prediction_revisions),
-        "benchmark_revisions": sorted(benchmark_revisions),
+        "gold_revisions": sorted(gold_revisions),
+        "rag_benchmark_revisions": sorted(rag_benchmark_revisions),
         "paired_membership": not incomplete and not unequal,
     }
 
@@ -557,7 +560,7 @@ def add_calibration_note(fig, domain: str, subset: str, view: str) -> None:
     fig.text(
         0.5,
         0.005,
-        f"{domain.upper()} · {subset} · {view} · hard metrics v1; "
+        f"{domain.upper()} · {subset} · {view} · hard metrics v2; "
         "calibration không phải kết quả final",
         ha="center",
         va="bottom",

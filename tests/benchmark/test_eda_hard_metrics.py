@@ -105,6 +105,8 @@ class HardMetricEdaTest(unittest.TestCase):
         audit = validate_scores(scores, self.args)
         self.assertEqual(audit["rows"], 8)
         self.assertEqual(audit["models"], 4)
+        self.assertEqual(audit["gold_revisions"], ["c" * 40])
+        self.assertEqual(audit["rag_benchmark_revisions"], ["d" * 40])
         summary = aggregate_scores(scores)
         base = next(row for row in summary if row["scenario_id"] == "B0-BASE")
         self.assertAlmostEqual(base["token_f1"], 0.3)
