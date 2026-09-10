@@ -1,10 +1,11 @@
-"""Tạo EDA test-local từ output E5.2 LLM-as-a-Judge đã parse.
+"""Tạo EDA test-local từ output E5.2/E5.3 LLM-as-a-Judge đã parse.
 
-Script này dành cho regression/diagnostic bằng GPT-4o-mini. Nó không gọi API,
-không đọc hoặc ghi Hugging Face, không tạo weighted overall score và luôn đóng
-dấu ``NOT FOR THESIS RESULTS`` lên figure. E5.6 chính thức sau này sẽ đọc score
-warehouse GPT-4o đã freeze; không được dùng nhầm artifact test này làm kết quả
-luận văn.
+Script này dành cho regression/diagnostic bằng model thực tế được ghi trong
+``ingest_report.json`` (GPT-4o-mini ở E5.2 hoặc GPT-4o ở E5.3). Nó không gọi
+API, không đọc hoặc ghi Hugging Face, không tạo weighted overall score và luôn
+đóng dấu ``NOT FOR THESIS RESULTS`` lên figure. E5.6 chính thức sau này sẽ đọc
+score warehouse GPT-4o đã freeze; không được dùng nhầm artifact test này làm
+kết quả luận văn.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import numpy as np
 import pyarrow.parquet as pq
 
 
-EDA_VERSION = "vi_raft_llm_judge_diagnostic_eda_v1"
+EDA_VERSION = "vi_raft_llm_judge_diagnostic_eda_v2"
 POSITIVE_METRICS = (
     ("correctness", "Correctness"),
     ("completeness", "Completeness"),
@@ -225,10 +226,15 @@ def summary_index(
 
 def add_diagnostic_footer(fig, report: Mapping[str, Any], policy: str) -> None:
     model = ", ".join(report["models"]["returned"])
+    source_manifest = report.get("source_run_manifest", {})
+    benchmark_rows = source_manifest.get("cohort", {}).get("benchmark_rows", "?")
+    scope = source_manifest.get("scope", {})
+    domain = str(scope.get("domain", "unknown")).upper()
+    subset = str(scope.get("subset", "unknown"))
     fig.text(
         0.5,
         0.005,
-        f"LAW calibration test24 · {model} · policy={policy} · "
+        f"{domain} {subset} test{benchmark_rows} · {model} · policy={policy} · "
         "NOT FOR THESIS RESULTS",
         ha="center",
         fontsize=8,
@@ -563,7 +569,10 @@ def build_eda(
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "score_policy": score_policy,
         "eligible_for_official_benchmark": False,
-        "warning": "GPT-4o-mini test24 diagnostic; NOT FOR THESIS RESULTS",
+        "warning": (
+            "LLM judge test-local diagnostic; model được đọc từ ingest report; "
+            "NOT FOR THESIS RESULTS"
+        ),
         "source": {
             "parsed_dir": str(parsed_dir),
             "ingest_report_sha256": sha256_file(report_path),
@@ -577,14 +586,24 @@ def build_eda(
         "audit": audit,
         "artifacts": sorted(artifacts),
     }
+    returned_models = ", ".join(report["models"]["returned"])
+    source_manifest = report.get("source_run_manifest", {})
+    benchmark_rows = source_manifest.get("cohort", {}).get(
+        "benchmark_rows", "unknown"
+    )
+    scope = source_manifest.get("scope", {})
+    domain = str(scope.get("domain", "unknown")).upper()
+    subset = str(scope.get("subset", "unknown"))
+    request_rows = report.get("counts", {}).get("manifest_rows", "unknown")
     readme = (
         "# LLM judge diagnostic EDA\n\n"
-        "Kết quả này dùng GPT-4o-mini trên fixed cohort 24 LAW calibration IDs để "
-        "kiểm thử parser và biểu đồ. Không dùng làm kết quả luận văn.\n\n"
+        f"Kết quả này dùng `{returned_models}` trên fixed cohort "
+        f"`{benchmark_rows}` {domain} {subset} IDs để kiểm thử judge/parser và "
+        "biểu đồ. Không dùng trực tiếp làm kết quả luận văn.\n\n"
         f"- Score policy: `{score_policy}`\n"
         f"- Batch: `{report['openai_batch_id']}`\n"
         f"- Parser: `{report['parser_version']}`\n"
-        f"- Strict valid: `{report['counts']['completed_judge_rows']}/336`\n"
+        f"- Strict valid: `{report['counts']['completed_judge_rows']}/{request_rows}`\n"
         f"- Diagnostic partial rows: `{report['counts']['diagnostic_partial_rows']}`\n"
         "- `domain_risk`: điểm thấp hơn tốt hơn; các metric còn lại: cao hơn tốt hơn.\n"
     )

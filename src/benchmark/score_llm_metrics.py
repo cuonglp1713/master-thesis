@@ -518,6 +518,8 @@ def response_provenance(
     body = body if isinstance(body, Mapping) else {}
     usage = body.get("usage")
     usage = usage if isinstance(usage, Mapping) else {}
+    merge = batch_row.get("_vi_raft_merge")
+    merge = merge if isinstance(merge, Mapping) else {}
     return {
         "batch_response_id": batch_row.get("id"),
         "openai_request_id": response.get("request_id"),
@@ -530,6 +532,11 @@ def response_provenance(
         "prompt_tokens": usage.get("prompt_tokens"),
         "completion_tokens": usage.get("completion_tokens"),
         "total_tokens": usage.get("total_tokens"),
+        "source_openai_batch_id": merge.get("source_batch_id"),
+        "batch_shard_index": merge.get("batch_shard_index"),
+        "batch_result_source_filename": merge.get("source_filename"),
+        "batch_result_source_sha256": merge.get("source_sha256"),
+        "batch_merge_version": merge.get("merge_version"),
         "raw_judge_json": parsed.get("raw_judge_json"),
         "raw_batch_error_json": (
             stable_json(batch_row["error"]) if batch_row.get("error") is not None else None
@@ -617,6 +624,10 @@ def materialize_results(
                     "finish_reason": parsed["finish_reason"],
                     "raw_judge_json": parsed["raw_judge_json"],
                     "openai_batch_id": batch_id,
+                    "source_openai_batch_id": result_row[
+                        "source_openai_batch_id"
+                    ],
+                    "batch_shard_index": result_row["batch_shard_index"],
                     "judge_output_structure_valid": result_row[
                         "judge_output_structure_valid"
                     ],
@@ -798,7 +809,7 @@ def result_preview(
     lines.extend(
         [
             "",
-            "> Diagnostic salvage chỉ phục vụ test GPT-4o-mini. Row semantic-failed "
+            "> Diagnostic salvage chỉ phục vụ test-local E5.2/E5.3. Row semantic-failed "
             "vẫn nằm trong repair manifest và không đủ chuẩn làm score chính thức.",
         ]
     )
@@ -831,6 +842,54 @@ def infer_batch_id(batch_output_jsonl: Path, explicit_batch_id: str | None) -> s
     return match.group(1)
 
 
+def validate_merge_sidecar(
+    batch_output_jsonl: Path,
+    batch_error_jsonl: Path | None,
+    batch_id: str,
+    rows: Sequence[Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    has_merge_metadata = any(
+        isinstance(row.get("_vi_raft_merge"), Mapping) for row in rows
+    )
+    sidecar_path = batch_output_jsonl.parent / "batch_merge_manifest.json"
+    if not has_merge_metadata:
+        if sidecar_path.exists():
+            raise ValueError("Có merge sidecar nhưng Batch rows thiếu _vi_raft_merge.")
+        return None
+    if not all(isinstance(row.get("_vi_raft_merge"), Mapping) for row in rows):
+        raise ValueError("Merged Batch rows có metadata không đồng nhất.")
+    if not sidecar_path.is_file():
+        raise ValueError("Merged Batch output thiếu batch_merge_manifest.json.")
+    manifest = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    if manifest.get("status") != "PASS" or manifest.get("logical_batch_id") != batch_id:
+        raise ValueError("Batch merge manifest status/logical_batch_id không khớp.")
+    artifacts = manifest.get("artifacts", {})
+    expected_output = artifacts.get("merged_output_jsonl")
+    if expected_output != batch_output_jsonl.name or artifacts.get(
+        "merged_output_jsonl_sha256"
+    ) != sha256_file(batch_output_jsonl):
+        raise ValueError("Merged output filename/hash không khớp sidecar.")
+    expected_error = artifacts.get("merged_error_jsonl")
+    if expected_error is None:
+        if batch_error_jsonl is not None:
+            raise ValueError("Merge manifest không khai báo merged error JSONL.")
+    elif batch_error_jsonl is None:
+        raise ValueError("Cần truyền merged error JSONL được khai báo trong sidecar.")
+    elif expected_error != batch_error_jsonl.name or artifacts.get(
+        "merged_error_jsonl_sha256"
+    ) != sha256_file(batch_error_jsonl):
+        raise ValueError("Merged error filename/hash không khớp sidecar.")
+    returned_source_ids = sorted(
+        {
+            str(row["_vi_raft_merge"].get("source_batch_id"))
+            for row in rows
+        }
+    )
+    if returned_source_ids != sorted(manifest.get("source_openai_batch_ids", [])):
+        raise ValueError("Source OpenAI Batch IDs không khớp merge sidecar.")
+    return manifest
+
+
 def ingest_batch(
     *,
     run_dir: Path,
@@ -854,6 +913,12 @@ def ingest_batch(
         read_jsonl(batch_error_jsonl, "Batch error JSONL")
         if batch_error_jsonl is not None
         else []
+    )
+    merge_manifest = validate_merge_sidecar(
+        batch_output_jsonl,
+        batch_error_jsonl,
+        batch_id,
+        output_rows + error_rows,
     )
     output_by_id = index_unique(output_rows, "Batch output JSONL")
     error_by_id = index_unique(error_rows, "Batch error JSONL")
@@ -901,6 +966,13 @@ def ingest_batch(
         row.get("completion_tokens") or 0 for row in context_rows + answer_rows
     )
     total_tokens = sum(row.get("total_tokens") or 0 for row in context_rows + answer_rows)
+    source_openai_batch_ids = sorted(
+        {
+            str(row["source_openai_batch_id"])
+            for row in context_rows + answer_rows
+            if row.get("source_openai_batch_id")
+        }
+    )
     failure_codes = dict(sorted(Counter(row["judge_error_code"] for row in failed_rows).items()))
     diagnostic_partial_rows = sum(
         bool(row.get("diagnostic_partial_score"))
@@ -912,6 +984,8 @@ def ingest_batch(
         "parser_version": PARSER_VERSION,
         "mode": "test",
         "openai_batch_id": batch_id,
+        "source_openai_batch_ids": source_openai_batch_ids,
+        "sharded_batch_merge": bool(source_openai_batch_ids),
         "eligible_for_official_benchmark": False,
         "hub_pushed": False,
         "counts": {
@@ -953,7 +1027,13 @@ def ingest_batch(
             "batch_error_jsonl_sha256": (
                 sha256_file(batch_error_jsonl) if batch_error_jsonl is not None else None
             ),
+            "batch_merge_manifest_sha256": (
+                sha256_file(batch_output_jsonl.parent / "batch_merge_manifest.json")
+                if merge_manifest is not None
+                else None
+            ),
         },
+        "batch_merge_manifest": merge_manifest,
         "source_run_manifest": bundle["run_manifest"],
     }
 

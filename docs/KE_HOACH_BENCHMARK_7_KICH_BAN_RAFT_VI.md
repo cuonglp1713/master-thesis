@@ -1226,14 +1226,42 @@ uv run --frozen python src/benchmark/eda_llm_metrics.py \
 
 #### E5.3 — Automated stability test và freeze protocol
 
-**Trạng thái:** `NEXT`; **không có human scoring**.
+**Trạng thái:** `IN PROGRESS — sharded Batch transport implemented; chờ user
+chạy hai GPT-4o shards tuần tự`; **không có human scoring**.
 
-1. Chạy sanity fixtures và 2–3 Batch test độc lập trên cùng fixed cohort 20–30
+Hai lần thử upload nguyên file 336 request bằng `gpt-4o-2024-11-20` đã fail
+trước khi chạy request. Lần gần nhất
+`batch_6aa2b189f19081909362ccf48e0e96d0` báo Tier-2 Batch queue limit
+`1.350.000 enqueued tokens`; đây là quota failure, không phải JSONL/schema
+failure. Run GPT-4o-mini E5.2 trước đó dùng 1.839.476 prompt tokens, vì vậy
+giữ `max_completion_tokens=1.200` và chuyển transport sang hai shard cân bằng
+thay vì giảm output budget mà không giải quyết input queue.
+
+Quy ước sharded transport:
+
+1. `prepare_llm_judge_batch.py --num-shards N` giữ một canonical JSONL local
+   chỉ để audit/ingest, đồng thời tạo N upload JSONL cân bằng theo UTF-8 byte
+   volume. Mỗi request vẫn giữ nguyên `custom_id`, prompt, schema và model.
+2. `batch_shard_manifest.json` và các cột shard trong
+   `request_manifest.parquet` khóa membership, request index, file SHA và
+   upload order. Canonical file có hậu tố `do_not_upload` khi N > 1.
+3. Với Tier 2 và cohort 336 request, mặc định chạy `--num-shards 2`. Upload
+   shard 1 trước; chỉ tạo Batch shard 2 sau khi shard 1 đã hoàn tất/ra khỏi
+   queue. Hai shard đồng thời vẫn có thể cộng dồn vượt 1.350.000 tokens.
+4. Sau khi tải các output/error JSONL, chạy
+   `merge_llm_judge_batch_outputs.py`. Merger không tin thứ tự file/row: nó
+   xác minh `custom_id -> batch_shard_index`, chống missing/duplicate/unknown,
+   rồi sắp lại theo canonical `request_index`.
+5. Merged output giữ source Batch ID/SHA/shard index từng row và có
+   `batch_merge_manifest.json`; `score_llm_metrics.py` tự audit sidecar trước
+   khi parse. EDA đọc model thật từ ingest report, không hard-code GPT-4o-mini.
+
+6. Chạy sanity fixtures và 2–3 logical Batch test độc lập trên cùng fixed cohort 20–30
    benchmark IDs.
-2. Đo exact agreement, within-one agreement, MAE và weighted kappa theo từng
+7. Đo exact agreement, within-one agreement, MAE và weighted kappa theo từng
    dimension; audit answer-length bias, position bias và hard-vs-LLM anomaly.
-3. Nếu sửa prompt/schema thì tạo test Batch mới, không tái sử dụng draft score.
-4. Freeze rubric version/hash, schema hash, exact model
+8. Nếu sửa prompt/schema thì tạo test Batch mới, không tái sử dụng draft score.
+9. Freeze rubric version/hash, schema hash, exact model
    `gpt-4o-2024-11-20`, endpoint, temperature, token budget, request builder
    version và official-run manifest contract.
 
@@ -1500,7 +1528,7 @@ Quy ước trạng thái:
 | E5 design OpenAI Batch + GPT-4o | test-local/full-Hub policy | `APPROVED` | Chính chủ; manual upload/download; không sync per sample |
 | E5.1 rubric/schema + Batch builder | 2 prompt + strict schemas + JSONL/manifest/preflight | `DONE` | User đã duyệt; 41 tests và full preflight PASS |
 | E5.2 test Batch + local ingest | Fixed LAW cohort 24 IDs | `DONE` | Parser v2 + per-metric diagnostic salvage + local EDA PASS; mini score không official |
-| E5.3 stability/freeze | 2–3 Batch test lặp; LLM-only | `NEXT` | Regenerate JSONL theo enhanced prompt hash; không có human scoring |
+| E5.3 stability/freeze | 2–3 logical Batch test lặp; LLM-only | `IN_PROGRESS` | Tier-2 monolithic run fail quota; builder 2-shard + merger đã implement, chờ user chạy tuần tự |
 | E5.4 official full LAW Batch | Full JSONL + manual upload/download | `PENDING` | Chờ protocol freeze |
 | E5.5 official LAW ingest | score config `judge/law_calibration` | `PENDING` | Chỉ validated full result mới push Hub |
 | E5.6 LLM EDA | Exact Hub score revision → local plots | `PENDING` | Chờ E5.5 |
@@ -1531,6 +1559,7 @@ Quy ước trạng thái:
 | 09/09/2026 | GPT-4o Batch test fail do Tier-1 90k enqueued-token limit; cho phép GPT-4o-mini chỉ để thông luồng E5.2, không dùng làm official thesis score | `TEMPORARY TEST FALLBACK` |
 | 10/09/2026 | GPT-4o-mini Batch transport hoàn tất; E5.2 parser ingest 336 rows và giữ 24 semantic/truncation failures trong repair manifest | `PASS_WITH_REPAIR_REQUIRED` |
 | 10/09/2026 | Enhance prompt từ 24 failure; parser v2 giữ strict repair nhưng salvage từng metric hợp lệ cho diagnostic; EDA GPT-4o-mini test-local PASS | `E5.2 DONE; NOT OFFICIAL` |
+| 10/09/2026 | GPT-4o monolithic 336-request Batch tiếp tục fail ở Tier-2 limit 1.350.000 enqueued tokens; giữ output budget 1.200, chuyển sang N-shard upload tuần tự + manifest/merger theo custom_id | `E5.3 IN PROGRESS` |
 | 09/09/2026 | Không xây human annotation/human calibration | `APPROVED` |
 | 09/09/2026 | Small/sample run là test-local; full score push Hub; EDA lưu local | `APPROVED` |
 | 09/09/2026 | Triển khai judge tuần tự E5.1→E5.7, duyệt từng phần | `APPROVED` |

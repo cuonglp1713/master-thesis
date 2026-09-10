@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from datasets import Dataset
+import pyarrow.parquet as pq
 
 from src.benchmark.judge_schema import (
     ANSWER_QUALITY_SCHEMA,
@@ -54,6 +55,7 @@ def make_args(**overrides):
         "prediction_file": None,
         "judge_model": DEFAULT_JUDGE_MODEL,
         "max_completion_tokens": 1_200,
+        "num_shards": 1,
         "output_root": "unused",
         "output_dir": None,
     }
@@ -220,6 +222,8 @@ class PrepareBatchTest(unittest.TestCase):
             validate_args(make_args(mode="full", test_size=10))
         with self.assertRaisesRegex(ValueError, "khóa judge model"):
             validate_args(make_args(judge_model="gpt-4o"))
+        with self.assertRaisesRegex(ValueError, "num-shards"):
+            validate_args(make_args(num_shards=0))
 
     def test_source_validation_and_stratified_selection(self):
         args = make_args()
@@ -332,6 +336,58 @@ class PrepareBatchTest(unittest.TestCase):
             self.assertEqual(len(lines), 18)
             self.assertTrue(all(json.loads(line)["url"] == "/v1/chat/completions" for line in lines))
             self.assertEqual(run_manifest["batch_protocol_version"], BATCH_PROTOCOL_VERSION)
+
+    def test_writes_balanced_disjoint_upload_shards(self):
+        args = make_args(test_size=6, num_shards=2)
+        audit = validate_sources(self.golden, self.rag, self.predictions, args)
+        gold, rag, predictions, strata = select_scope(
+            self.golden, self.rag, self.predictions, args
+        )
+        requests, manifests = build_batch_requests(
+            gold, rag, predictions, self.prompts, args
+        )
+        preflight = validate_batch_requests(
+            requests,
+            manifests,
+            audit["identity_values"],
+            expected_context_rows=12,
+            expected_answer_rows=24,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            args.output_dir = str(Path(directory) / "e5_sharded")
+            output_dir, run_manifest = write_artifacts(
+                requests,
+                manifests,
+                preflight,
+                audit,
+                strata,
+                self.prompts,
+                args,
+            )
+            upload_files = run_manifest["artifacts"]["upload_jsonl_files"]
+            self.assertEqual(len(upload_files), 2)
+            self.assertNotIn(
+                "openai_batch_requests_all_canonical_do_not_upload.jsonl",
+                upload_files,
+            )
+            shard_ids = []
+            shard_sizes = []
+            for filename in upload_files:
+                path = output_dir / filename
+                rows = [json.loads(line) for line in path.read_text().splitlines()]
+                shard_ids.append({row["custom_id"] for row in rows})
+                shard_sizes.append(path.stat().st_size)
+            self.assertFalse(shard_ids[0] & shard_ids[1])
+            self.assertEqual(set.union(*shard_ids), {row["custom_id"] for row in requests})
+            self.assertLessEqual(abs(shard_sizes[0] - shard_sizes[1]), max(shard_sizes) * 0.05)
+            shard_manifest = json.loads(
+                (output_dir / "batch_shard_manifest.json").read_text()
+            )
+            self.assertEqual(shard_manifest["num_shards"], 2)
+            stored_rows = pq.read_table(
+                output_dir / "request_manifest.parquet"
+            ).to_pylist()
+            self.assertEqual({row["batch_shard_index"] for row in stored_rows}, {1, 2})
 
 
 if __name__ == "__main__":

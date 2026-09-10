@@ -215,6 +215,59 @@ def build_run(root):
 
 
 class ScoreLlmMetricsTest(unittest.TestCase):
+    def test_ingests_audited_merged_shard_output_with_source_batch_provenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_dir, submitted = build_run(root)
+            logical_batch_id = "batch_mergedabc123"
+            output_dir = root / "merged"
+            output_dir.mkdir()
+            output = output_dir / f"{logical_batch_id}_output.jsonl"
+            rows = [
+                make_batch_row("ctx-a", context_result()),
+                make_batch_row("ans-a", answer_result()),
+            ]
+            for shard_index, row in enumerate(rows, start=1):
+                row["_vi_raft_merge"] = {
+                    "merge_version": "vi_raft_openai_batch_output_merge_v1",
+                    "source_batch_id": f"batch_source{shard_index}",
+                    "batch_shard_index": shard_index,
+                    "result_kind": "output",
+                    "source_filename": f"batch_source{shard_index}_output.jsonl",
+                    "source_sha256": str(shard_index) * 64,
+                }
+            write_jsonl(output, rows)
+            merge_manifest = {
+                "status": "PASS",
+                "logical_batch_id": logical_batch_id,
+                "source_openai_batch_ids": ["batch_source1", "batch_source2"],
+                "artifacts": {
+                    "merged_output_jsonl": output.name,
+                    "merged_output_jsonl_sha256": sha256_file(output),
+                    "merged_error_jsonl": None,
+                    "merged_error_jsonl_sha256": None,
+                },
+            }
+            (output_dir / "batch_merge_manifest.json").write_text(
+                json.dumps(merge_manifest), encoding="utf-8"
+            )
+            parsed_dir, report = ingest_batch(
+                run_dir=run_dir,
+                submitted_jsonl=submitted,
+                batch_output_jsonl=output,
+                output_dir=root / "parsed",
+            )
+            self.assertTrue(report["sharded_batch_merge"])
+            self.assertEqual(
+                report["source_openai_batch_ids"],
+                ["batch_source1", "batch_source2"],
+            )
+            answer = pq.read_table(
+                parsed_dir / "answer_judge_results.parquet"
+            ).to_pylist()[0]
+            self.assertEqual(answer["source_openai_batch_id"], "batch_source2")
+            self.assertEqual(answer["batch_shard_index"], 2)
+
     def test_ingests_reordered_output_and_joins_context(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

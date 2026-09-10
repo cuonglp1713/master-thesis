@@ -6,7 +6,8 @@ local. Script KHÔNG gọi OpenAI API và KHÔNG push score lên Hugging Face.
 Test cohort LAW calibration::
 
     HF_TOKEN=... uv run --frozen python src/benchmark/prepare_llm_judge_batch.py \
-      --mode test --domain law --subset calibration --test-size 24
+      --mode test --domain law --subset calibration --test-size 24 \
+      --num-shards 2
 
 Full LAW calibration (chỉ tạo file để upload thủ công)::
 
@@ -47,6 +48,7 @@ except ImportError:
 
 
 BATCH_PROTOCOL_VERSION = "vi_raft_openai_batch_judge_e5_1_v1"
+SHARD_MANIFEST_VERSION = "vi_raft_openai_batch_shards_v1"
 COHORT_VERSION = "vi_raft_law_judge_test_cohort_v1"
 PROMPT_VERSIONS = {
     "context": "judge_context_sufficiency_vi_v1",
@@ -145,6 +147,15 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
     parser.add_argument("--max-completion-tokens", type=int, default=DEFAULT_MAX_COMPLETION_TOKENS)
+    parser.add_argument(
+        "--num-shards",
+        type=int,
+        default=1,
+        help=(
+            "Chia request thành N JSONL upload cân bằng theo byte. Canonical JSONL "
+            "vẫn được giữ local để audit/ingest; upload tuần tự các shard."
+        ),
+    )
     parser.add_argument("--output-root", default="benchmark_artifacts/llm_judge")
     parser.add_argument("--output-dir", default=None, help="Thư mục output mới; không overwrite.")
     return parser.parse_args()
@@ -188,6 +199,8 @@ def validate_args(args: argparse.Namespace) -> None:
         )
     if args.max_completion_tokens <= 0:
         raise ValueError("--max-completion-tokens phải > 0.")
+    if args.num_shards <= 0:
+        raise ValueError("--num-shards phải >= 1.")
     local_files = [args.gold_file, args.rag_benchmark_file, args.prediction_file]
     if any(local_files) and not all(local_files):
         raise ValueError("Local test phải truyền đủ gold/rag/prediction file.")
@@ -751,6 +764,114 @@ def _write_jsonl(path: Path, requests: Sequence[Mapping[str, Any]]) -> str:
     return digest.hexdigest()
 
 
+def _request_jsonl_bytes(request: Mapping[str, Any]) -> int:
+    return len((stable_json(request) + "\n").encode("utf-8"))
+
+
+def split_requests_into_shards(
+    requests: Sequence[Mapping[str, Any]],
+    num_shards: int,
+) -> list[list[tuple[int, Mapping[str, Any], int]]]:
+    """Chia deterministic và cân bằng dung lượng thay vì cắt mù theo row count.
+
+    Batch queue bị giới hạn theo token, trong khi builder không gọi tokenizer
+    server-side của OpenAI. UTF-8 JSONL bytes là proxy có thể audit được. Greedy
+    largest-first giúp các shard có prompt volume gần nhau; request trong mỗi
+    shard được đưa lại về thứ tự ``request_index`` ban đầu.
+    """
+
+    if num_shards <= 0:
+        raise ValueError("num_shards phải >= 1.")
+    if num_shards > len(requests):
+        raise ValueError(
+            f"num_shards={num_shards} vượt request rows={len(requests)}."
+        )
+    weighted = [
+        (index, request, _request_jsonl_bytes(request))
+        for index, request in enumerate(requests)
+    ]
+    shards: list[list[tuple[int, Mapping[str, Any], int]]] = [
+        [] for _ in range(num_shards)
+    ]
+    shard_bytes = [0] * num_shards
+    for item in sorted(weighted, key=lambda value: (-value[2], value[0])):
+        target = min(
+            range(num_shards),
+            key=lambda index: (shard_bytes[index], len(shards[index]), index),
+        )
+        shards[target].append(item)
+        shard_bytes[target] += item[2]
+    for shard in shards:
+        shard.sort(key=lambda value: value[0])
+    if any(not shard for shard in shards):
+        raise AssertionError("Sharding tạo shard rỗng.")
+    return shards
+
+
+def _write_batch_shards(
+    output_dir: Path,
+    requests: Sequence[Mapping[str, Any]],
+    manifest_rows: Sequence[Mapping[str, Any]],
+    num_shards: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    shards = split_requests_into_shards(requests, num_shards)
+    manifest_by_id = {str(row["custom_id"]): dict(row) for row in manifest_rows}
+    if len(manifest_by_id) != len(manifest_rows):
+        raise AssertionError("Request manifest lặp custom_id trước sharding.")
+    summaries: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    width = max(3, len(str(num_shards)))
+    for shard_offset, shard in enumerate(shards, start=1):
+        filename = (
+            f"openai_batch_requests_shard_{shard_offset:0{width}d}_of_"
+            f"{num_shards:0{width}d}.jsonl"
+        )
+        path = output_dir / filename
+        shard_requests = [item[1] for item in shard]
+        shard_sha = _write_jsonl(path, shard_requests)
+        request_indices = [item[0] for item in shard]
+        custom_ids = [str(item[1]["custom_id"]) for item in shard]
+        if seen_ids & set(custom_ids):
+            raise AssertionError("Một custom_id bị gán vào nhiều shard.")
+        seen_ids.update(custom_ids)
+        for request_index, request, request_bytes in shard:
+            row = manifest_by_id[str(request["custom_id"])]
+            if int(row["request_index"]) != request_index:
+                raise AssertionError("request_index không khớp khi tạo shard.")
+            row["batch_shard_index"] = shard_offset
+            row["batch_shard_count"] = num_shards
+            row["batch_shard_filename"] = filename
+            row["request_jsonl_bytes"] = request_bytes
+        request_type_counts = Counter(
+            manifest_by_id[custom_id]["request_type"] for custom_id in custom_ids
+        )
+        summary = {
+            "shard_index": shard_offset,
+            "shard_count": num_shards,
+            "upload_order": shard_offset,
+            "filename": filename,
+            "request_count": len(shard),
+            "request_type_counts": dict(sorted(request_type_counts.items())),
+            "jsonl_bytes": path.stat().st_size,
+            "jsonl_sha256": shard_sha,
+            "request_index_min": min(request_indices),
+            "request_index_max": max(request_indices),
+            "request_indices_sha256": stable_json_hash(request_indices),
+            "custom_ids_sha256": stable_json_hash(custom_ids),
+        }
+        if summary["request_count"] > MAX_BATCH_REQUESTS:
+            raise AssertionError(f"Shard {shard_offset} vượt giới hạn request.")
+        if summary["jsonl_bytes"] > MAX_BATCH_BYTES:
+            raise AssertionError(f"Shard {shard_offset} vượt giới hạn byte.")
+        summaries.append(summary)
+    if seen_ids != set(manifest_by_id):
+        raise AssertionError("Shard membership không phủ hết request manifest.")
+    ordered_manifest = [
+        manifest_by_id[str(row["custom_id"])] for row in manifest_rows
+    ]
+    return summaries, ordered_manifest
+
+
 def _preview_markdown(
     requests: Sequence[Mapping[str, Any]],
     manifests: Sequence[Mapping[str, Any]],
@@ -811,6 +932,7 @@ def write_artifacts(
         "evaluation_views": sorted(args.evaluation_views),
         "judge_model": args.judge_model,
         "max_completion_tokens": args.max_completion_tokens,
+        "num_shards": args.num_shards,
         "gold_revision": args.gold_revision,
         "rag_benchmark_revision": args.rag_benchmark_revision,
         "prediction_revision": args.prediction_revision,
@@ -821,10 +943,39 @@ def write_artifacts(
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     output_dir.mkdir(exist_ok=False)
 
-    request_path = output_dir / "openai_batch_requests.jsonl"
+    request_name = (
+        "openai_batch_requests.jsonl"
+        if args.num_shards == 1
+        else "openai_batch_requests_all_canonical_do_not_upload.jsonl"
+    )
+    request_path = output_dir / request_name
     request_sha = _write_jsonl(request_path, requests)
     if request_path.stat().st_size != preflight["estimated_jsonl_bytes"]:
         raise AssertionError("JSONL size sau ghi không khớp preflight.")
+
+    shard_summaries: list[dict[str, Any]] = []
+    shard_manifest_path: Path | None = None
+    if args.num_shards > 1:
+        shard_summaries, manifest_rows = _write_batch_shards(
+            output_dir, requests, manifest_rows, args.num_shards
+        )
+        shard_manifest_path = output_dir / "batch_shard_manifest.json"
+        shard_manifest = {
+            "shard_manifest_version": SHARD_MANIFEST_VERSION,
+            "num_shards": args.num_shards,
+            "canonical_request_jsonl": request_path.name,
+            "canonical_request_jsonl_sha256": request_sha,
+            "request_count": len(requests),
+            "total_jsonl_bytes": sum(row["jsonl_bytes"] for row in shard_summaries),
+            "upload_policy": "sequential_to_respect_enqueued_token_limit",
+            "upload_files": [row["filename"] for row in shard_summaries],
+            "shards": shard_summaries,
+        }
+        if shard_manifest["total_jsonl_bytes"] != request_path.stat().st_size:
+            raise AssertionError("Tổng byte shard không khớp canonical JSONL.")
+        shard_manifest_path.write_text(
+            stable_json(shard_manifest, indent=2) + "\n", encoding="utf-8"
+        )
 
     manifest_dataset = Dataset.from_list(list(manifest_rows))
     parquet_path = output_dir / "request_manifest.parquet"
@@ -835,9 +986,15 @@ def write_artifacts(
     preview_path.write_text(
         _preview_markdown(requests, manifest_rows), encoding="utf-8"
     )
+    preflight_with_shards = {
+        **dict(preflight),
+        "num_shards": args.num_shards,
+        "shard_request_counts": [row["request_count"] for row in shard_summaries],
+        "shard_jsonl_bytes": [row["jsonl_bytes"] for row in shard_summaries],
+    }
     preflight_path = output_dir / "preflight_report.json"
     preflight_path.write_text(
-        stable_json(preflight, indent=2) + "\n", encoding="utf-8"
+        stable_json(preflight_with_shards, indent=2) + "\n", encoding="utf-8"
     )
 
     run_manifest = {
@@ -894,7 +1051,7 @@ def write_artifacts(
         "source_audit": {
             key: value for key, value in source_audit.items() if key != "identity_values"
         },
-        "preflight": dict(preflight),
+        "preflight": preflight_with_shards,
         "artifacts": {
             "request_jsonl": request_path.name,
             "request_jsonl_sha256": request_sha,
@@ -903,6 +1060,14 @@ def write_artifacts(
             "request_manifest_rows_sha256": manifest_rows_hash,
             "prompt_preview": preview_path.name,
             "preflight_report": preflight_path.name,
+            "batch_shard_manifest": (
+                shard_manifest_path.name if shard_manifest_path is not None else None
+            ),
+            "upload_jsonl_files": (
+                [row["filename"] for row in shard_summaries]
+                if shard_summaries
+                else [request_path.name]
+            ),
         },
     }
     manifest_path = output_dir / "request_manifest.json"
@@ -949,9 +1114,14 @@ def main() -> None:
         f"ctx={preflight['request_type_counts']['context']}; "
         f"ans={preflight['request_type_counts']['answer']}; "
         f"bytes={preflight['estimated_jsonl_bytes']:,}; "
+        f"shards={args.num_shards}; "
         "OpenAI API called=False."
     )
     print(f"Artifacts: {output_dir}")
+    print(
+        "Upload JSONL tuần tự: "
+        + ", ".join(run_manifest["artifacts"]["upload_jsonl_files"])
+    )
     print(f"Request JSONL SHA256: {run_manifest['artifacts']['request_jsonl_sha256']}")
 
 

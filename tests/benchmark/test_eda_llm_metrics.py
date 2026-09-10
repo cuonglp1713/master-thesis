@@ -78,6 +78,7 @@ class EdaLlmMetricsTest(unittest.TestCase):
                 "openai_batch_id": "batch_test",
                 "models": {"returned": ["gpt-4o-mini-2024-07-18"]},
                 "counts": {
+                    "manifest_rows": 4,
                     "completed_judge_rows": 4,
                     "diagnostic_partial_rows": 0,
                 },
@@ -102,6 +103,9 @@ class EdaLlmMetricsTest(unittest.TestCase):
             stored = json.loads((output / "eda_manifest.json").read_text())
             self.assertIn("eda_manifest.json", stored["artifacts"])
             self.assertNotIn("03_p_sweep_3docs.png", stored["artifacts"])
+            readme = (output / "README.md").read_text(encoding="utf-8")
+            self.assertIn("gpt-4o-mini-2024-07-18", readme)
+            self.assertNotIn("dùng GPT-4o-mini", readme)
 
 
 if __name__ == "__main__":
