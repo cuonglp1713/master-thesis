@@ -1,0 +1,49 @@
+{
+  "artifacts": [
+    "01_metric_facets_by_model.pdf",
+    "01_metric_facets_by_model.png",
+    "02_metric_heatmaps.pdf",
+    "02_metric_heatmaps.png",
+    "03_p_sweep_3docs.pdf",
+    "03_p_sweep_3docs.png",
+    "04_context_sufficiency_distribution.pdf",
+    "04_context_sufficiency_distribution.png",
+    "05_score_coverage.pdf",
+    "05_score_coverage.png",
+    "context_sufficiency_distribution.csv",
+    "model_metric_summary.csv",
+    "score_coverage.csv",
+    "eda_manifest.json",
+    "README.md"
+  ],
+  "audit": {
+    "answer_rows": 288,
+    "context_rows": 48,
+    "failed_rows": 1,
+    "models": 6,
+    "returned_models": [
+      "gpt-4o-2024-11-20"
+    ],
+    "views": [
+      "R3",
+      "R5"
+    ]
+  },
+  "created_at_utc": "2026-09-10T14:30:16.293426+00:00",
+  "eda_version": "vi_raft_llm_judge_diagnostic_eda_v2",
+  "eligible_for_official_benchmark": false,
+  "score_policy": "strict",
+  "source": {
+    "answer_results_sha256": "626be0a843e1f39845f45230cf0d03011dfc3ffa17e34dbbb3aa302209ab9391",
+    "context_results_sha256": "ec627950bfd9f94c7b24cbe0eba7bf390c409d81f059d06cc892b88798f33657",
+    "ingest_report_sha256": "a6207f2c507320d68d5e507122cf3e559e45c9fbe812591b16f7038a8f16dc10",
+    "model_summary_sha256": "a6fd543ecbcd03d6e3b3c4722530dbce714a54765e841a35580690cd771a3e32",
+    "openai_batch_id": "batch_merged9f141a9d777919d8e8a0b72e",
+    "parsed_dir": "/home/cuonglp-ubuntu/workspace/thesis/benchmark_artifacts/llm_judge/tests/e5_3_law_calibration_test24_gpt4o_run1_sharded_v1/parsed_batch_merged9f141a9d777919d8e8a0b72e_gpt4o_v1",
+    "parser_version": "vi_raft_llm_judge_ingest_e5_2_v2",
+    "returned_models": [
+      "gpt-4o-2024-11-20"
+    ]
+  },
+  "warning": "LLM judge test-local diagnostic; model được đọc từ ingest report; NOT FOR THESIS RESULTS"
+}
