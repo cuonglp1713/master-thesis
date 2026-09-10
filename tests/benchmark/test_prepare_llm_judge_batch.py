@@ -202,6 +202,12 @@ class JudgeSchemaTest(unittest.TestCase):
                 output_document_ids = set(example_output["misled_by_document_ids"])
             self.assertTrue(output_document_ids <= visible_ids)
 
+        normalized = {key: " ".join(value.split()) for key, value in prompts.items()}
+        self.assertIn("Không bao giờ dùng chuỗi rỗng", normalized["answer"])
+        self.assertIn("sao chép nguyên văn", normalized["answer"])
+        self.assertIn("sao chép nguyên văn", normalized["context"])
+        self.assertIn("không lặp khoảng trắng", normalized["answer"])
+
 
 class PrepareBatchTest(unittest.TestCase):
     @classmethod

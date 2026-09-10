@@ -241,12 +241,70 @@ def _validate_value(value: Any, schema: Mapping[str, Any], path: str) -> None:
             _validate_value(value[key], child_schema, f"{path}.{key}")
 
 
-def validate_judge_result(payload: Mapping[str, Any], request_type: str) -> None:
-    """Validate JSON judge sau parse; dùng lại ở E5.2."""
+def validate_judge_result_structure(
+    payload: Mapping[str, Any], request_type: str
+) -> None:
+    """Validate shape/type/range theo strict JSON Schema, chưa xét quan hệ semantic."""
 
     if request_type not in SCHEMAS:
         raise ValueError(f"request_type không hỗ trợ: {request_type}")
     _validate_value(payload, SCHEMAS[request_type], request_type)
+
+
+def validate_judge_result(payload: Mapping[str, Any], request_type: str) -> None:
+    """Validate đầy đủ JSON judge sau parse, gồm schema và semantic invariants."""
+
+    validate_judge_result_structure(payload, request_type)
+    reason_fields = (
+        ("short_reason",)
+        if request_type == "context"
+        else (
+            "correctness_reason",
+            "completeness_reason",
+            "answer_relevance_reason",
+            "faithfulness_reason",
+            "noise_resistance_reason",
+            "domain_risk_reason",
+            "short_reason",
+        )
+    )
+    empty_reasons = [field for field in reason_fields if not payload[field].strip()]
+    if empty_reasons:
+        raise ValueError(f"{request_type}: reason rỗng: {empty_reasons}.")
+
+    array_fields = (
+        (
+            "supporting_document_ids",
+            "conflicting_or_misleading_document_ids",
+            "missing_information",
+        )
+        if request_type == "context"
+        else ("unsupported_claims", "misled_by_document_ids", "error_tags")
+    )
+    for field in array_fields:
+        values = payload[field]
+        if any(not value.strip() for value in values):
+            raise ValueError(f"{request_type}.{field}: không được chứa string rỗng.")
+        if len(values) != len(set(values)):
+            raise ValueError(f"{request_type}.{field}: không được chứa phần tử lặp.")
+
+    if request_type == "context":
+        label = payload["context_sufficiency"]
+        score = payload["context_sufficiency_score"]
+        valid_scores = {
+            "insufficient": {0, 1},
+            "partial": {2, 3},
+            "sufficient": {4, 5},
+            "uncertain": set(range(6)),
+        }
+        if score not in valid_scores[label]:
+            raise ValueError(
+                f"context: label={label!r} không tương ứng score={score}."
+            )
+        supporting = set(payload["supporting_document_ids"])
+        misleading = set(payload["conflicting_or_misleading_document_ids"])
+        if supporting & misleading:
+            raise ValueError("context: supporting và misleading document bị trùng.")
     if request_type == "answer":
         for prefix in ("faithfulness", "noise_resistance"):
             applicable = payload[f"{prefix}_applicable"]
@@ -255,8 +313,15 @@ def validate_judge_result(payload: Mapping[str, Any], request_type: str) -> None
                 raise ValueError(
                     f"answer.{prefix}: applicable phải tương ứng score null/non-null."
                 )
+        if not payload["faithfulness_applicable"] and payload["unsupported_claims"]:
+            raise ValueError(
+                "answer: faithfulness N/A thì unsupported_claims phải rỗng."
+            )
+        if not payload["noise_resistance_applicable"] and payload["misled_by_document_ids"]:
+            raise ValueError(
+                "answer: noise_resistance N/A thì misled_by_document_ids phải rỗng."
+            )
 
 
 for _schema in SCHEMAS.values():
     validate_strict_schema_contract(_schema)
-

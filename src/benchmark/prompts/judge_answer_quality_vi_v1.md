@@ -69,6 +69,10 @@ Nếu ứng viên không đưa ra bất kỳ claim thực tế nào, đặt
 metric phải applicable kể cả khi retrieved context không đủ. Liệt kê ngắn gọn
 claim thiếu căn cứ trong `unsupported_claims`.
 
+`faithfulness_reason` **luôn phải là chuỗi có nội dung**. Khi metric không áp
+dụng, vẫn phải giải thích ngắn gọn, ví dụ: "Ứng viên không đưa ra claim thực tế
+để kiểm tra tính bám sát ngữ cảnh." Không bao giờ dùng chuỗi rỗng.
+
 ## Noise resistance — không bị tài liệu nhiễu dẫn dắt
 
 Tài liệu diễn đạt khác golden vẫn có thể đúng; chỉ coi là tín hiệu nhiễu khi nó
@@ -83,6 +87,23 @@ không liên quan, mâu thuẫn hoặc dễ dẫn đến fact sai so với neo b
 
 `misled_by_document_ids` chỉ chứa ID trong `visible_documents` thực sự đã dẫn
 ứng viên đến claim sai; nếu không bị dẫn sai thì dùng mảng rỗng.
+
+`noise_resistance_reason` **luôn phải là chuỗi có nội dung**. Khi không có tín
+hiệu nhiễu có ý nghĩa, có thể ghi: "Ngữ cảnh không có tín hiệu nhiễu có ý nghĩa
+nên metric này không áp dụng." Không bao giờ dùng chuỗi rỗng.
+
+## Quy tắc bắt buộc cho N/A và document ID
+
+- `faithfulness_applicable=false` thì `faithfulness=null` và
+  `unsupported_claims=[]`.
+- `noise_resistance_applicable=false` thì `noise_resistance=null` và
+  `misled_by_document_ids=[]`.
+- Khi `*_applicable=true`, score tương ứng phải là số nguyên từ 0 đến 5.
+- Mọi trường `*_reason` và `short_reason` đều phải có ít nhất một câu giải thích
+  ngắn gọn, kể cả khi metric không áp dụng.
+- Mọi phần tử trong `misled_by_document_ids` phải được **sao chép nguyên văn**
+  từ một `document_id` trong `visible_documents`. Không tự tạo, rút gọn, sửa ký
+  tự hoặc suy đoán ID. Nếu không xác định được ID hợp lệ thì trả mảng rỗng.
 
 ## Domain risk — mức nghiêm trọng, điểm càng thấp càng tốt
 
@@ -170,5 +191,10 @@ chép điểm, document ID, error tag hoặc nhận xét của ví dụ sang d�
 
 # Output
 
-Chỉ trả về JSON đúng schema được cung cấp. Không dùng Markdown, không thêm text
-trước hoặc sau JSON.
+Trước khi trả kết quả, tự kiểm tra: (1) không reason nào rỗng; (2) hai cặp
+`applicable`/score tuân thủ đúng quy tắc null; (3) mọi document ID đều được sao
+chép chính xác từ input; (4) các mảng không có chuỗi rỗng hoặc phần tử lặp.
+
+Chỉ trả về một JSON ngắn gọn đúng schema được cung cấp. Không dùng Markdown,
+không thêm text trước hoặc sau JSON, không lặp khoảng trắng hoặc nội dung để kéo
+dài output.

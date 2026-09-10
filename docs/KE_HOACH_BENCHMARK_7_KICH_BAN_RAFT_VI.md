@@ -2,7 +2,7 @@
 
 **Ngày chốt thiết kế Lớp A:** 07/09/2026
 
-**Ngày cập nhật LLM-as-a-Judge:** 09/09/2026
+**Ngày cập nhật LLM-as-a-Judge:** 10/09/2026
 
 **Phạm vi:** LAW, MEDICAL, WIKI  
 **Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)  
@@ -1074,8 +1074,8 @@ tất E5.3.
 
 #### E5.2 — Test Batch thủ công và parser/ingest local
 
-**Trạng thái:** `IN_PROGRESS — Batch GPT-4o test đầu tiên bị từ chối do Tier-1
-queue limit; đã tạo bản GPT-4o-mini tạm để thông luồng transport/parser`.
+**Trạng thái:** `DONE — GPT-4o-mini transport Batch, parser v2, diagnostic
+salvage và EDA test-local đã chạy; prompt draft đã được tăng cường cho E5.3`.
 
 **E5.2.1 — Tạo và upload test Batch:**
 
@@ -1159,9 +1159,74 @@ là `200 × 14 = 2.800` request và chưa được chạy ở E5.2.
 **Exit:** test output parse/join idempotent; request lỗi được giữ là lỗi và
 không bị chuyển thành score 0; người dùng audit artifact rồi mới chuyển E5.3.
 
+**Kết quả E5.2 implementation/test ingest ngày 10/09/2026:**
+
+- Batch GPT-4o-mini transport test hoàn tất:
+  `batch_6aa178b8eeac8190a99e184c6759180a`; output có đủ 336 unique
+  `custom_id`, 336 HTTP 200, không có top-level API error hoặc refusal;
+- model trả về đồng nhất `gpt-4o-mini-2024-07-18`; token usage là 1.839.476
+  prompt + 121.710 completion = 1.961.186 total token;
+- output JSONL SHA256
+  `9698680f020c61645552c59809154632d5bea85c61f5984bc34a5e87fdcd00be`;
+- đã implement `score_llm_metrics.py`: xác minh original/submitted request,
+  override audit, custom-ID membership, model alias→snapshot, output/error,
+  finish reason/refusal, strict schema + semantic sanity, visible document IDs,
+  join context→answer, token/provenance và repair manifest; test mode không gọi
+  API/không push Hub;
+- strict ingest kết thúc `PASS_WITH_REPAIR_REQUIRED`: 312/336 valid judge
+  result, gồm 47/48 context và 265/288 answer; 24 failure vẫn được xuất thành
+  `repair_requests.jsonl` và không bị giả lập thành score 0;
+- 24 failure gồm: 21 answer để rỗng `faithfulness_reason` và
+  `noise_resistance_reason`, 1 answer vi phạm N/A (`applicable=false` nhưng
+  score bằng 0), 1 context hallucinate document ID ngoài visible context và 1
+  answer `finish_reason=length` do lặp whitespace đến giới hạn 1.200 token;
+- các lỗi reason/N/A chủ yếu thuộc B0 (22 answer), cho thấy strict-only mean bị
+  selection bias nếu loại nguyên row. Parser v2 vì vậy tách hai lớp: row vẫn
+  `strict_judge_valid=false` và nằm trong repair manifest, nhưng từng score có
+  giá trị/type/range/applicability hợp lệ được gắn cờ `diagnostic_*_usable` để
+  EDA test không mất các metric không liên quan tới lỗi reason;
+- parser v2 tận dụng được ít nhất một metric ở 23/24 failure; chỉ row
+  `finish_reason=length` hoàn toàn unusable. Correctness/completeness/relevance/
+  domain-risk có 287/288 giá trị diagnostic; faithfulness/noise-resistance vẫn
+  loại đúng các trường N/A hoặc vi phạm applicability;
+- prompt draft được tăng cường sau audit: mọi reason phải không rỗng kể cả N/A,
+  cặp applicable/score phải khớp, document ID chỉ được copy nguyên văn, hai mảng
+  document role không giao nhau và cấm lặp whitespace. Hash prompt hiện tại:
+  answer `cf3c43a61a9ee9a6a49d216d1916166dd0daf8a854e2f67420fe4d1c1728b8f8`,
+  context `8d210a94503652b44f84c7c057f03760ffc6db2778e6483bad22c52da7e6fa71`;
+- artifact parser v2 chuẩn để audit nằm tại
+  `parsed_batch_6aa178b8eeac8190a99e184c6759180a_diagnostic_v2/`;
+- `eda_llm_metrics.py` đã tạo 5 nhóm chart PNG/PDF + CSV + manifest, luôn đóng
+  dấu `NOT FOR THESIS RESULTS`, tại
+  `benchmark_artifacts/eda/llm_test/law_calibration_test24_gpt4o_mini_batch_6aa178b8_diagnostic_v2/`;
+- toàn bộ 52 benchmark unit tests pass, gồm 7 test parser/salvage E5.2 và 1 test
+  build EDA end-to-end.
+
+Lệnh tái tạo E5.2 parsed artifacts:
+
+```bash
+uv run --frozen python src/benchmark/score_llm_metrics.py \
+  --mode test \
+  --run-dir benchmark_artifacts/llm_judge/tests/e5_2_law_calibration_test24_v1 \
+  --submitted-jsonl benchmark_artifacts/llm_judge/tests/e5_2_law_calibration_test24_v1/openai_batch_requests_gpt4o_mini_tmp.jsonl \
+  --batch-output-jsonl benchmark_artifacts/llm_judge/tests/e5_2_law_calibration_test24_v1/batch_6aa178b8eeac8190a99e184c6759180a_output.jsonl \
+  --batch-id batch_6aa178b8eeac8190a99e184c6759180a \
+  --output-dir benchmark_artifacts/llm_judge/tests/e5_2_law_calibration_test24_v1/parsed_batch_6aa178b8eeac8190a99e184c6759180a_diagnostic_v2
+```
+
+Lệnh tạo EDA chẩn đoán từ parser v2:
+
+```bash
+uv run --frozen python src/benchmark/eda_llm_metrics.py \
+  --parsed-dir benchmark_artifacts/llm_judge/tests/e5_2_law_calibration_test24_v1/parsed_batch_6aa178b8eeac8190a99e184c6759180a_diagnostic_v2 \
+  --score-policy diagnostic \
+  --formats png,pdf \
+  --output-dir benchmark_artifacts/eda/llm_test/law_calibration_test24_gpt4o_mini_batch_6aa178b8_diagnostic_v2
+```
+
 #### E5.3 — Automated stability test và freeze protocol
 
-**Trạng thái:** `PENDING`; **không có human scoring**.
+**Trạng thái:** `NEXT`; **không có human scoring**.
 
 1. Chạy sanity fixtures và 2–3 Batch test độc lập trên cùng fixed cohort 20–30
    benchmark IDs.
@@ -1210,6 +1275,10 @@ failure; không có test/draft row trên Hub.
 #### E5.6 — EDA LLM metrics
 
 **Trạng thái:** `PENDING`.
+
+Utility `eda_llm_metrics.py` đã có nhánh local diagnostic cho E5.2 nhưng cố ý
+từ chối coi test GPT-4o-mini là official. Trước E5.6 cần mở rộng loader để đọc
+exact score revision từ Hub và giữ nguyên các figure/CSV contract đã thử.
 
 1. `eda_llm_metrics.py` đọc exact score revision từ Hub.
 2. Xuất PNG/PDF/CSV/manifest local: dimension overview, P-sweep R3/R5, paired
@@ -1361,7 +1430,7 @@ Luận văn phải phân biệt rõ:
 
 ## 17. Trạng thái và trình tự bắt đầu ngay
 
-Trạng thái tại 09/09/2026:
+Trạng thái tại 10/09/2026:
 
 1. golden reference 200 calibration/800 final mỗi domain vẫn được giữ và pin;
 2. LAW `V1-G` predictions/scores v1 được đóng băng như oracle pilot, không dùng
@@ -1380,18 +1449,21 @@ Trạng thái tại 09/09/2026:
    GPT-4o; exact snapshot `gpt-4o-2024-11-20` đã được duyệt cho test, chờ
    stability test E5.3 trước khi freeze; không có human scoring;
 8. E5.1 đã implement, full-preflight bằng dữ liệu thật và được người dùng duyệt;
-   E5.2 là bước kế tiếp. Rubric/schema chỉ freeze sau E5.3 và hiện chưa có LLM
-   score chính thức;
+   E5.2 parser v2/diagnostic EDA đã chạy trên Batch GPT-4o-mini: 312/336 row
+   strict-valid, 23/24 failure có metric riêng lẻ dùng được cho diagnostic và 24
+   request vẫn được giữ trong repair manifest. Prompt draft đã enhance nhưng
+   chưa được test lặp; đây chưa phải LLM score chính thức;
 9. final 800 row/domain vẫn sealed.
 
 Trình tự coding tiếp theo:
 
-1. upload derivative GPT-4o-mini JSONL của fixed LAW cohort 24 IDs để chỉ test
-   transport; bản GPT-4o gốc giữ nguyên;
-2. tải output/error về và implement parser/ingest local có model-override
-   provenance;
+1. tạo lại test JSONL từ prompt hash mới và chạy E5.3 lặp
+   2–3 Batch trên cùng fixed cohort để đo stability; không trộn output khác
+   prompt hash;
+2. kiểm tra failure rate sau prompt enhancement, exact/within-one agreement,
+   MAE và weighted kappa giữa các lần chạy trước khi freeze protocol;
 3. mọi sample run ở E5.1–E5.3 lưu local; E5.5 mới push official LAW calibration
-   judge scores lên Hub;
+   judge scores GPT-4o lên Hub;
 4. final chỉ mở sau khi E5.1–E5.7 được khóa và LAW calibration được phân tích.
 
 Không tiếp tục dùng số EDA `V1-G` để nhận định RAFT. Các file nhận xét/figure cũ
@@ -1417,7 +1489,7 @@ Quy ước trạng thái:
 - `PENDING`: chưa bắt đầu hoặc đang chờ user/gate trước;
 - `ARCHIVED`: giữ để audit, không dùng làm kết quả chính.
 
-| Phase | Phạm vi/output | Trạng thái 09/09/2026 | Ghi chú/gate kế tiếp |
+| Phase | Phạm vi/output | Trạng thái 10/09/2026 | Ghi chú/gate kế tiếp |
 |---|---|---|---|
 | V1-G oracle pilot | predictions/scores v1 | `ARCHIVED` | Không dùng headline Lớp A |
 | E0 artifact registry | 9 family × 3 domain, best/last theo policy | `IN_PROGRESS` | Training/model artifacts vẫn đang hoàn thiện |
@@ -1427,8 +1499,8 @@ Quy ước trạng thái:
 | E4 hard metrics v2 | LAW calibration hiện có | `DONE` | 2.400 rows tại score SHA `fc867f...`; EDA/phân tích sâu đã có |
 | E5 design OpenAI Batch + GPT-4o | test-local/full-Hub policy | `APPROVED` | Chính chủ; manual upload/download; không sync per sample |
 | E5.1 rubric/schema + Batch builder | 2 prompt + strict schemas + JSONL/manifest/preflight | `DONE` | User đã duyệt; 41 tests và full preflight PASS |
-| E5.2 test Batch + local ingest | Fixed LAW cohort 24 IDs | `IN_PROGRESS` | GPT-4o Tier-1 quota fail; upload GPT-4o-mini temporary JSONL rồi implement parser local |
-| E5.3 stability/freeze | 2–3 Batch test lặp; LLM-only | `PENDING` | Không có human scoring |
+| E5.2 test Batch + local ingest | Fixed LAW cohort 24 IDs | `DONE` | Parser v2 + per-metric diagnostic salvage + local EDA PASS; mini score không official |
+| E5.3 stability/freeze | 2–3 Batch test lặp; LLM-only | `NEXT` | Regenerate JSONL theo enhanced prompt hash; không có human scoring |
 | E5.4 official full LAW Batch | Full JSONL + manual upload/download | `PENDING` | Chờ protocol freeze |
 | E5.5 official LAW ingest | score config `judge/law_calibration` | `PENDING` | Chỉ validated full result mới push Hub |
 | E5.6 LLM EDA | Exact Hub score revision → local plots | `PENDING` | Chờ E5.5 |
@@ -1457,6 +1529,8 @@ Quy ước trạng thái:
 | 09/09/2026 | Duyệt implement E5.1 với `gpt-4o-2024-11-20`, Chat Completions + strict Structured Outputs | `APPROVED FOR TEST; FREEZE AT E5.3` |
 | 09/09/2026 | Duyệt hai prompt one-shot, strict schemas và E5.1 Batch builder; chuyển E5.2 thành bước kế tiếp | `APPROVED/DONE` |
 | 09/09/2026 | GPT-4o Batch test fail do Tier-1 90k enqueued-token limit; cho phép GPT-4o-mini chỉ để thông luồng E5.2, không dùng làm official thesis score | `TEMPORARY TEST FALLBACK` |
+| 10/09/2026 | GPT-4o-mini Batch transport hoàn tất; E5.2 parser ingest 336 rows và giữ 24 semantic/truncation failures trong repair manifest | `PASS_WITH_REPAIR_REQUIRED` |
+| 10/09/2026 | Enhance prompt từ 24 failure; parser v2 giữ strict repair nhưng salvage từng metric hợp lệ cho diagnostic; EDA GPT-4o-mini test-local PASS | `E5.2 DONE; NOT OFFICIAL` |
 | 09/09/2026 | Không xây human annotation/human calibration | `APPROVED` |
 | 09/09/2026 | Small/sample run là test-local; full score push Hub; EDA lưu local | `APPROVED` |
 | 09/09/2026 | Triển khai judge tuần tự E5.1→E5.7, duyệt từng phần | `APPROVED` |

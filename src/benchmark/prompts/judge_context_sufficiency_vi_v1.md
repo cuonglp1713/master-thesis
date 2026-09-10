@@ -44,10 +44,14 @@ Quy ước nhất quán: score 0–1 thường đi với `insufficient`, 2–3 v
 4–5 với `sufficient`; `uncertain` chỉ dùng theo định nghĩa trên.
 
 `supporting_document_ids` và `conflicting_or_misleading_document_ids` chỉ được
-chứa ID xuất hiện trong `visible_documents`. Không suy đoán tài liệu bên ngoài.
+chứa ID xuất hiện trong `visible_documents`. Mỗi ID phải được **sao chép nguyên
+văn** từ field `document_id`; không tự tạo, rút gọn, sửa ký tự hoặc suy đoán ID.
+Nếu không xác định được ID hợp lệ thì dùng mảng rỗng. Một ID không được đồng
+thời xuất hiện ở cả hai mảng supporting và conflicting/misleading.
+
 `missing_information` liệt kê ngắn gọn ý thiết yếu còn thiếu, có thể là mảng
-rỗng. `short_reason` tối đa vài câu, nêu bằng chứng kiểm chứng được; không trình
-bày chuỗi suy luận nội bộ.
+rỗng. `short_reason` phải là chuỗi có nội dung, tối đa vài câu, nêu bằng chứng
+kiểm chứng được; không dùng chuỗi rỗng và không trình bày chuỗi suy luận nội bộ.
 
 # Ví dụ one-shot
 
@@ -98,5 +102,11 @@ document ID hoặc nhận xét của ví dụ sang dữ liệu thật.
 
 # Output
 
-Chỉ trả về JSON đúng schema được cung cấp. Không dùng Markdown, không thêm text
-trước hoặc sau JSON.
+Trước khi trả kết quả, tự kiểm tra: (1) label khớp score theo các khoảng đã quy
+định; (2) mọi document ID đều được sao chép chính xác từ input; (3) hai mảng ID
+không giao nhau; (4) `short_reason` không rỗng; (5) các mảng không chứa chuỗi
+rỗng hoặc phần tử lặp.
+
+Chỉ trả về một JSON ngắn gọn đúng schema được cung cấp. Không dùng Markdown,
+không thêm text trước hoặc sau JSON, không lặp khoảng trắng hoặc nội dung để kéo
+dài output.
