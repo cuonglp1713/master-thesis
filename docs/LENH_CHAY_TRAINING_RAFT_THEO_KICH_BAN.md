@@ -315,6 +315,24 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   --artifacts-dir src/screen_shot/raft_p100_5docs_cot_a/wiki/data_stats
 ```
 
+#### Resume run WIKI bị ngắt tại `checkpoint-31500`
+
+Entrypoint dưới đây chỉ dùng cho lịch WIKI S5 gồm `36.000` optimizer step,
+micro-batch `1`, gradient accumulation `4` và checkpoint đầy đủ tại
+`models/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-WIKI-Instruct/checkpoint-31500`.
+Script tiếp tục 4.500 optimizer step còn lại và mở W&B run mới hậu tố `-v2`.
+
+```bash
+# Audit checkpoint local, chưa load dataset/model/GPU.
+uv run --frozen python \
+  src/scripts/raft_p100_5docs_cot_a/resume_training_wiki_checkpoint_31500.py \
+  --preflight-only
+
+# Exact resume từ global_step=31.500 đến global_step=36.000.
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_p100_5docs_cot_a/resume_training_wiki_checkpoint_31500.py
+```
+
 ## 6. S6-PMIX-P80-5DOCS
 
 `80%: G+D1+D2+D3+D4`; `20%: D1+D2+D3+D4+D5`; target luôn là original
