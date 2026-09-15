@@ -4,18 +4,17 @@
 
 **Paper phương pháp chính:** [RAFT: Adapting Language Model to Domain Specific RAG](../paper/2403.10131v2.pdf)
 
-**Ngày cập nhật:** 05/09/2026
+**Ngày cập nhật:** 15/09/2026
 
-**Trạng thái hiện tại:** các full run 3DOCS `S1-P100`, `S2-P80` và `S3-P60`
-đã hoàn thành trên cả ba domain; `S4-P40` đã hoàn thành trên LAW. Theo cập nhật
-trực tiếp của người dùng, training queue hiện đã đi tới
-`S5-P100-5DOCS/WIKI`; LAW và MEDICAL của S5 đã chạy trước đó nhưng screenshot,
-Hub revision và smoke-load artifact chưa được đồng bộ vào repo. Các run vẫn
-tuân theo chiến lược depth-first để mở scenario, sau đó chạy bù replication
-MEDICAL/WIKI. Benchmark split v1 đã freeze; LAW calibration đã bắt đầu với
-200/200 prediction của L0 legacy, còn final test vẫn sealed.
-Từ 05/09/2026 không mở thêm training scenario; phase ưu tiên chuyển sang
-[kế hoạch benchmark 7 kịch bản](KE_HOACH_BENCHMARK_7_KICH_BAN_RAFT_VI.md).
+**Trạng thái hiện tại:** full run `S1-P100`, `S2-P80`, `S3-P60`, `S4-P40`
+3DOCS và `S5-P100-5DOCS` đã hoàn thành trên cả ba domain. Screenshot mới ngày
+15/09/2026 xác nhận các run bù S4 MEDICAL/WIKI và S5 LAW/MEDICAL/WIKI đi hết
+epoch, đạt đúng final global step và gọi upload hai adapter best/last. S6
+P80-5DOCS CoT+A và S7 P80-5DOCS Answer-only đã có dataset/trainer nhưng chưa có
+full-run evidence. Benchmark Lớp A retrieval thật R3/R5 đã có hard metrics trên
+200 LAW calibration IDs cho B0/L0/S1-S4 và stability test GPT-4o trên fixed 24
+IDs; final test vẫn sealed. Scope training đang được mở lại ở mức decision gate
+để cân nhắc tối đa một đối chứng DSF theo paper, không tự động mở thêm P-sweep.
 Golden benchmark thống nhất đã được push tại
 `strongpear/vi_raft_golden_benchmark_v1@8037679f6333fd7478e6ede0de95eb235b2634b1`,
 chia deterministic 200 calibration/800 final mỗi domain. LAW calibration
@@ -39,7 +38,7 @@ resume theo exact model revision.
 
 ## Tiến độ training theo scenario và domain
 
-Mốc đồng bộ: **05/09/2026**. Đây là bảng cần cập nhật sau mỗi full run.
+Mốc đồng bộ: **15/09/2026**. Đây là bảng cần cập nhật sau mỗi full run.
 
 | ID / kịch bản | LAW | MEDICAL | WIKI |
 |---|---|---|---|
@@ -47,8 +46,8 @@ Mốc đồng bộ: **05/09/2026**. Đây là bảng cần cập nhật sau mỗ
 | `S1-P100-3DOCS` — `Q + G + D1 + D2 -> CoT + A` | `DONE — evidence synced` | `DONE — evidence synced` | `DONE — evidence synced` |
 | `S2-PMIX-P80-3DOCS` | `DONE — evidence synced` | `DONE — evidence synced` | `DONE — evidence synced` |
 | `S3-PMIX-P60-3DOCS` | `DONE — evidence synced` | `DONE — evidence synced` | `DONE — evidence synced` |
-| `S4-PMIX-P40-3DOCS` | `DONE — evidence synced` | `IN PROGRESS — queued` | `IN PROGRESS — queued` |
-| `S5-P100-5DOCS` | `DONE — user-reported; evidence pending` | `DONE — user-reported; evidence pending` | **`IN PROGRESS — RUNNING`** |
+| `S4-PMIX-P40-3DOCS` | `DONE — evidence synced` | `DONE — evidence synced` | `DONE — evidence synced` |
+| `S5-P100-5DOCS` | `DONE — evidence synced` | `DONE — evidence synced` | `DONE — evidence synced` |
 | `S6-PMIX-P80-5DOCS-CoT-A` | `IN PROGRESS — queued` | `IN PROGRESS — queued` | `IN PROGRESS — queued` |
 | `S7-PMIX-P80-5DOCS-A` — Answer-only ablation | `IN PROGRESS — queued` | `IN PROGRESS — queued` | `IN PROGRESS — queued` |
 
@@ -75,11 +74,40 @@ Bằng chứng full-run hiện có trong repo:
 | `S1-P100-3DOCS` | LAW `22.250`; MEDICAL `29.750`; WIKI `36.000` | `src/screen_shot/q_g_d1_d2_cot_a/` |
 | `S2-PMIX-P80-3DOCS` | LAW `22.250`; MEDICAL `29.750`; WIKI `36.000` | `src/screen_shot/raft_pmix_p80_3docs_cot_a/` |
 | `S3-PMIX-P60-3DOCS` | LAW `22.250`; MEDICAL `29.750`; WIKI `36.000` | `src/screen_shot/raft_pmix_p60_3docs_cot_a/` |
-| `S4-PMIX-P40-3DOCS` | LAW `22.250` | `src/screen_shot/raft_pmix_p40_3docs_cot_a/law/` |
+| `S4-PMIX-P40-3DOCS` | LAW `22.250`; MEDICAL `29.750`; WIKI `36.000` | `src/screen_shot/raft_pmix_p40_3docs_cot_a/` |
+| `S5-P100-5DOCS` | LAW `22.250`; MEDICAL `29.750`; WIKI `36.000` | `src/screen_shot/raft_p100_5docs_cot_a/` |
 
 Việc đồng bộ screenshot chỉ xác nhận quá trình training đã kết thúc và upload
 đã được gọi. Trước benchmark vẫn phải pin exact Hub commit của cả hai adapter,
 smoke-load từng adapter và ghi checksum/manifest vào artifact ledger.
+
+### Decision gate sau S5 — đề xuất đóng scope training
+
+Đây là đề xuất ngày 15/09/2026, chưa phải scenario đã freeze:
+
+1. Chạy đủ `S6-PMIX-P80-5DOCS-CoT-A` và
+   `S7-PMIX-P80-5DOCS-A`. S7 là ablation không CoT nhưng chỉ có ý nghĩa khi
+   đối chiếu với S6 trên cùng document intervention và membership.
+2. Ưu tiên tối đa **một** scenario bổ sung: `S8-DSF-A`, train
+   `Question -> Answer` không có document/CoT. Trước khi freeze phải audit
+   duplicate theo `Question+Answer`, rồi khóa common source-ID membership và
+   cùng sample/update budget với S7 ở mức khả thi cho cả hai. Khi infer, chạy
+   cả Q-only và RAG R3/R5. Contrast
+   `B0 -> S8 -> S7 -> S6` lần lượt tách domain SFT, document-aware SFT và CoT;
+   đồng thời bổ sung baseline DSF/DSF+RAG còn thiếu so với Table 1 của RAFT.
+3. Không thêm P20/P0: LAW calibration hiện chưa cho thấy quan hệ đơn điệu khi
+   P giảm; P40 còn tăng generation failure và giảm trên R5 exact-G-miss.
+4. Trước khi cân nhắc scenario thứ chín, mở rộng evaluation của model hiện có
+   theo Top-k retrieval thật (ưu tiên k=1..10 như Figure 6) và Lớp B controlled
+   G+distractors. Đây là cách kiểm tra robustness trực tiếp hơn việc thêm một
+   mixture gần giống S1-S6.
+
+Hai ý tưởng chỉ giữ ở reserve, không triển khai mặc định:
+
+- retrieval-native Top5 SFT, nếu benchmark S5/S6 cho thấy train/test context
+  mismatch là câu hỏi nghiên cứu đáng theo tiếp;
+- hard-vs-random distractor ablation, chỉ khi audit chứng minh tỷ lệ false
+  negative/alternate evidence trong hard distractor đủ lớn để làm nhiễu nhãn.
 
 ---
 
