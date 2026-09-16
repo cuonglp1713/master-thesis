@@ -1,6 +1,6 @@
 # Lệnh chạy training RAFT theo kịch bản và domain
 
-Cập nhật: 05/09/2026.
+Cập nhật: 15/09/2026.
 
 File này thay cho phần ghi chú training rời rạc trong `running_scripts.txt`.
 Các lệnh giả định `HF_TOKEN` và `WANDB_API_KEY` đã có trong environment nên
@@ -31,6 +31,19 @@ thành công trên chính exact dataset revision trước khi bỏ cờ này đ�
 Baseline cũ `L0-QG` (`Q + G -> CoT + Answer`) đã có ba adapter từ notebook và
 được giữ nguyên để benchmark; ma trận dưới đây là các scenario có Python
 trainer trong pipeline hiện tại, không yêu cầu fine-tune lại baseline cũ.
+
+## Tiến độ full training
+
+| Nhóm | LAW | MEDICAL | WIKI | Trạng thái kế tiếp |
+|---|---|---|---|---|
+| S1–S4, 3DOCS | DONE | DONE | DONE | Đã đồng bộ log |
+| S5-P100-5DOCS | DONE | DONE | DONE | Đã đồng bộ log |
+| S6-PMIX-P80-5DOCS-CoT-A | READY | READY | READY | **NEXT TO TRAIN** |
+| S7-PMIX-P80-5DOCS-A | READY | READY | READY | Chạy sau S6 |
+
+`READY` ở bảng này nghĩa là data processing, exact Hub revision, full
+`--validate-only` và training wrapper đã hoàn tất; chưa có nghĩa full GPU run
+đã chạy. Lệnh S6/S7 được khóa ở Section 6/7 bên dưới.
 
 ## Trạng thái dataset
 
@@ -335,6 +348,10 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
 
 ## 6. S6-PMIX-P80-5DOCS
 
+**Trạng thái 15/09/2026:** data/trainer đã audit đủ ba domain; đây là scenario
+tiếp theo trong training queue. Các command dưới đây đã pin đúng exact dataset
+revision và giữ chung recipe 5DOCS `micro1/eval1/GA4`.
+
 `80%: G+D1+D2+D3+D4`; `20%: D1+D2+D3+D4+D5`; target luôn là original
 CoT+Answer. Ở no-gold rows, D5 thay G tại đúng vị trí trong parent order.
 Trainer kiểm tra `context`, `parent_document_order`, `replacement_position`,
@@ -365,6 +382,27 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   src/scripts/raft_pmix_p80_5docs_cot_a/training_law.py \
   --dataset-revision 98df7c1f50685f7e96ad342d373392f21bb49010 \
   --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_cot_a/law/data_stats
+```
+
+#### Resume run LAW bị ngắt tại `checkpoint-16500`
+
+Chỉ dùng entrypoint này cho đúng run S6 LAW có lịch `22.250` optimizer step,
+effective batch `4` và rolling checkpoint đầy đủ tại
+`models/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_CoT_A-LAW-Instruct/checkpoint-16500`.
+Script audit adapter, optimizer, scheduler, RNG, `trainer_state.json` và
+`training_args.bin`; tự tính lại `MAX_LENGTH` từ exact revision; tiếp tục
+5.750 optimizer step/23.000 train records còn lại; đồng thời mở W&B run mới
+có hậu tố `-v2`.
+
+```bash
+# Audit checkpoint local, chưa load dataset/model/GPU.
+uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_cot_a/resume_training_law_checkpoint_16500.py \
+  --preflight-only
+
+# Exact resume từ global_step=16.500 đến global_step=22.250.
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_cot_a/resume_training_law_checkpoint_16500.py
 ```
 
 ### MEDICAL — revision `da771d5ac6e809757f99e07d2fdc8a3a344e937c`
