@@ -515,6 +515,25 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
   --artifacts-dir src/screen_shot/raft_pmix_p80_5docs_a/medical/data_stats
 ```
 
+#### Resume run MEDICAL bị ngắt tại `checkpoint-18000`
+
+Chỉ dùng entrypoint này cho đúng run S7 Answer-only MEDICAL có lịch `29.000`
+optimizer step, effective batch `4` và rolling checkpoint đầy đủ tại
+`models/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_A-MEDICAL-Instruct/checkpoint-18000`.
+Script tiếp tục 11.000 optimizer step/44.000 train records còn lại và mở W&B
+run mới có hậu tố `-v2`.
+
+```bash
+# Audit checkpoint local, chưa load dataset/model/GPU.
+uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_a/resume_training_medical_checkpoint_18000.py \
+  --preflight-only
+
+# Exact resume từ global_step=18.000 đến global_step=29.000.
+CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
+  src/scripts/raft_pmix_p80_5docs_a/resume_training_medical_checkpoint_18000.py
+```
+
 ### WIKI — revision `51711ccdb2f33a444bf9f7f1ab68115dbc36fea1`
 
 ```bash
