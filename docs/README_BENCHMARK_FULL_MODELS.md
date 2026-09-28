@@ -36,6 +36,26 @@ Runner là idempotent: row cũ chỉ được giữ khi model revision, input ha
 decoding contract đều đúng; phần thiếu được infer rồi upsert. Không chạy song
 song hai writer cùng ghi một Hub split.
 
+Vì LAW calibration đã chạy xong, có thể treo máy chạy tuần tự toàn bộ năm
+stage còn lại bằng đúng một lệnh:
+
+```bash
+HF_TOKEN=... uv run --frozen python \
+  src/benchmark/run_remaining_full_inference.py --gpu 0
+```
+
+Script chạy theo thứ tự LAW final → MEDICAL calibration/final → WIKI
+calibration/final và dừng ngay nếu một stage lỗi. Nếu máy/process bị ngắt, chạy
+lại cùng lệnh; các row đã hoàn tất được runner con nhận diện và không infer lại.
+Muốn xem trước đúng năm stage mà không chạy GPU:
+
+```bash
+HF_TOKEN=... uv run --frozen python \
+  src/benchmark/run_remaining_full_inference.py --gpu 0 --print-only
+```
+
+Các lệnh riêng lẻ bên dưới được giữ để chạy thủ công khi cần.
+
 ### LAW
 
 ```bash
