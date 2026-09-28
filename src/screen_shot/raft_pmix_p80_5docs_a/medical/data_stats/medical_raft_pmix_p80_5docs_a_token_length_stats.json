@@ -1,0 +1,86 @@
+{
+  "method": "iqr_upper_fence",
+  "formula": "max(ceil(Q3 + 1.5 * (Q3 - Q1)), minimum length threshold retaining train_size + min_eval_size)",
+  "iqr_multiplier": 1.5,
+  "min": 352,
+  "q1": 2039.0,
+  "median": 2463.0,
+  "q3": 2790.0,
+  "max": 3794,
+  "iqr": 751.0,
+  "iqr_upper_fence": 3916.5,
+  "iqr_max_length": 3917,
+  "minimum_records_to_keep": 117000,
+  "minimum_pool_max_length": 3233,
+  "automatic_max_length": 3917,
+  "selected_max_length": 3917,
+  "records_before_filter": 117836,
+  "records_after_iqr": 117836,
+  "records_removed_by_iqr": 0,
+  "data_cleaning": {
+    "records_initial": 121205,
+    "records_with_empty_common_field": 0,
+    "no_gold_records_with_missing_d5": 0,
+    "gold_records_with_unexpected_d5": 0,
+    "records_with_invalid_has_gold": 0,
+    "records_with_placeholder_target": 0,
+    "records_with_short_question": 0,
+    "records_removed_by_quality_rules": 0,
+    "min_question_chars": 10,
+    "deduplicate_enabled": true,
+    "deduplication_identity": "visible_document_set(5)+question+answer (NFC/casefold; order and source roles ignored)",
+    "component_duplicates_removed": 3369,
+    "exact_duplicates_removed": 3369,
+    "duplicate_gold_removed": 2951,
+    "duplicate_no_gold_removed": 418,
+    "mix_before_deduplication": {
+      "gold": 96964,
+      "no_gold": 24241
+    },
+    "shuffle_documents_enabled": true,
+    "golden_position_counts": {
+      "0": 23823,
+      "1": 18767,
+      "2": 18592,
+      "3": 19209,
+      "4": 18592,
+      "5": 18853
+    },
+    "mix_after_deduplication": {
+      "gold": 94013,
+      "no_gold": 23823
+    },
+    "records_after_cleaning": 117836
+  },
+  "mix_after_iqr": {
+    "gold": 94013,
+    "no_gold": 23823,
+    "gold_percent": 79.78291863267592
+  },
+  "pmix_pool_balance": {
+    "gold_percent": 80,
+    "before": {
+      "gold": 94013,
+      "no_gold": 23823,
+      "total": 117836
+    },
+    "after": {
+      "gold": 94012,
+      "no_gold": 23503,
+      "total": 117515
+    },
+    "removed": 321
+  },
+  "records_after_filter": 117515,
+  "records_removed": 321,
+  "retention_rate": 0.9972758749448386,
+  "dataset_revision": "633aa27ce157492af0970867c8cb69db83cba93e",
+  "canonical_benchmark_dataset": "strongpear/medical_QA_with_context_120k_samples_benchmark_split_v1",
+  "canonical_benchmark_revision": "83aabb4edeab1122730579f5453597ec5bcf0bd8",
+  "target_format": "answer_only",
+  "parent_dataset": "strongpear/medical_raft_pmix_p80_5docs_cot_a_bge_m3",
+  "parent_dataset_revision": "da771d5ac6e809757f99e07d2fdc8a3a344e937c",
+  "domain": "MEDICAL",
+  "dataset": "strongpear/medical_raft_pmix_p80_5docs_a_bge_m3",
+  "train_size": 116000
+}
