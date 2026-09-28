@@ -1,6 +1,6 @@
 # Lệnh chạy training RAFT theo kịch bản và domain
 
-Cập nhật: 15/09/2026.
+Cập nhật: 28/09/2026.
 
 File này thay cho phần ghi chú training rời rạc trong `running_scripts.txt`.
 Các lệnh giả định `HF_TOKEN` và `WANDB_API_KEY` đã có trong environment nên
@@ -38,12 +38,13 @@ trainer trong pipeline hiện tại, không yêu cầu fine-tune lại baseline 
 |---|---|---|---|---|
 | S1–S4, 3DOCS | DONE | DONE | DONE | Đã đồng bộ log |
 | S5-P100-5DOCS | DONE | DONE | DONE | Đã đồng bộ log |
-| S6-PMIX-P80-5DOCS-CoT-A | READY | READY | READY | **NEXT TO TRAIN** |
-| S7-PMIX-P80-5DOCS-A | READY | READY | READY | Chạy sau S6 |
+| S6-PMIX-P80-5DOCS-CoT-A | DONE | DONE | DONE | Full epoch + dual adapters đã hoàn tất |
+| S7-PMIX-P80-5DOCS-A | DONE | DONE | DONE | Full epoch + dual adapters đã hoàn tất |
 
-`READY` ở bảng này nghĩa là data processing, exact Hub revision, full
-`--validate-only` và training wrapper đã hoàn tất; chưa có nghĩa full GPU run
-đã chạy. Lệnh S6/S7 được khóa ở Section 6/7 bên dưới.
+Training phase đã đóng: cả 21 tổ hợp S1–S7 × ba domain đều hoàn tất. S6/S7 đã
+đồng bộ log, curve và data stats ở `src/screen_shot/raft_pmix_p80_5docs_cot_a/`
+và `src/screen_shot/raft_pmix_p80_5docs_a/`. Các lệnh bên dưới được giữ làm
+provenance/tái lập, không còn là queue cần chạy.
 
 ## Trạng thái dataset
 
@@ -348,9 +349,9 @@ CUDA_VISIBLE_DEVICES=0 uv run --frozen python \
 
 ## 6. S6-PMIX-P80-5DOCS
 
-**Trạng thái 15/09/2026:** data/trainer đã audit đủ ba domain; đây là scenario
-tiếp theo trong training queue. Các command dưới đây đã pin đúng exact dataset
-revision và giữ chung recipe 5DOCS `micro1/eval1/GA4`.
+**Trạng thái 28/09/2026:** hoàn thành đủ LAW/MEDICAL/WIKI. Các command dưới đây
+được giữ để tái lập và đã pin đúng exact dataset revision, recipe 5DOCS
+`micro1/eval1/GA4`.
 
 `80%: G+D1+D2+D3+D4`; `20%: D1+D2+D3+D4+D5`; target luôn là original
 CoT+Answer. Ở no-gold rows, D5 thay G tại đúng vị trí trong parent order.

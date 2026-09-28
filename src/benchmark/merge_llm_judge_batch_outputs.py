@@ -168,29 +168,30 @@ def collect_result_files(
             shard_indices.add(int(manifest_by_id[custom_id]["batch_shard_index"]))
         if len(set(custom_ids)) != len(custom_ids):
             raise ValueError(f"{path.name}: lặp custom_id trong file.")
-        if len(shard_indices) != 1:
-            raise ValueError(
-                f"{path.name}: một result file phải thuộc đúng một shard; "
-                f"actual={sorted(shard_indices)}"
-            )
-        shard_index = next(iter(shard_indices))
+        sorted_shard_indices = sorted(shard_indices)
         source = {
             "result_kind": result_kind,
             "source_path": str(path),
             "source_filename": path.name,
             "source_sha256": file_sha,
             "source_batch_id": batch_id,
-            "batch_shard_index": shard_index,
+            "batch_shard_index": (
+                sorted_shard_indices[0] if len(sorted_shard_indices) == 1 else None
+            ),
+            "batch_shard_indices": sorted_shard_indices,
             "row_count": len(rows),
             "custom_ids_sha256": stable_json_hash(custom_ids),
         }
         sources.append(source)
         for row in rows:
+            row_shard_index = int(
+                manifest_by_id[str(row["custom_id"])]["batch_shard_index"]
+            )
             enriched = dict(row)
             enriched["_vi_raft_merge"] = {
                 "merge_version": MERGE_VERSION,
                 "source_batch_id": batch_id,
-                "batch_shard_index": shard_index,
+                "batch_shard_index": row_shard_index,
                 "result_kind": result_kind,
                 "source_filename": path.name,
                 "source_sha256": file_sha,
@@ -265,10 +266,9 @@ def merge_batch_outputs(
     error_rows.sort(key=lambda row: request_index[str(row["custom_id"])])
     source_rows = output_sources + error_sources
     source_batch_ids = sorted({row["source_batch_id"] for row in source_rows})
-    if len(source_batch_ids) != int(bundle["shard_manifest"]["num_shards"]):
-        raise ValueError(
-            "Số Batch ID thật phải bằng số shard; không dùng lại một Batch cho nhiều shard."
-        )
+    # Repair Batch có thể gom request lỗi từ nhiều shard gốc, vì vậy số Batch
+    # ID thực tế không bắt buộc bằng num_shards. Membership vẫn được khóa theo
+    # custom_id và batch_shard_index của canonical request manifest.
     logical_hash = stable_json_hash(
         {
             "merge_version": MERGE_VERSION,
@@ -278,7 +278,9 @@ def merge_batch_outputs(
                 for row in sorted(
                     source_rows,
                     key=lambda row: (
-                        row["batch_shard_index"], row["result_kind"], row["source_filename"]
+                        min(row["batch_shard_indices"]),
+                        row["result_kind"],
+                        row["source_filename"],
                     ),
                 )
             ],
@@ -325,7 +327,9 @@ def merge_batch_outputs(
         "source_files": sorted(
             source_rows,
             key=lambda row: (
-                row["batch_shard_index"], row["result_kind"], row["source_filename"]
+                min(row["batch_shard_indices"]),
+                row["result_kind"],
+                row["source_filename"],
             ),
         ),
         "artifacts": {

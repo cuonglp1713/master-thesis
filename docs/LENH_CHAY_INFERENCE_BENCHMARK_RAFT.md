@@ -1,8 +1,14 @@
 # Lệnh chạy benchmark Lớp A — retrieval thật R3/R5
 
-**Cập nhật:** 07/09/2026
+**Cập nhật:** 28/09/2026
 **Builder:** `src/benchmark/build_rag_benchmark.py`
 **Inference:** `src/benchmark/infer_rag.py`
+
+> Full-model production run hiện dùng
+> `src/benchmark/run_full_inference.py` và registry 48 exact revisions. Lệnh
+> chạy bù đủ sáu split nằm trong
+> [`README_BENCHMARK_FULL_MODELS.md`](README_BENCHMARK_FULL_MODELS.md). Các
+> lệnh một model bên dưới chỉ giữ làm tài liệu debug.
 
 Protocol Q+G `V1-G` cũ đã đóng băng. Không dùng
 `src/benchmark/inference_runtime.py` như entry point; module đó chỉ giữ các

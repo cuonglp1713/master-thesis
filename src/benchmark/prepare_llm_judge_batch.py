@@ -1,4 +1,4 @@
-"""Chuẩn bị OpenAI Batch JSONL cho LLM-as-a-Judge RAFT tiếng Việt (E5.1).
+"""Chuẩn bị OpenAI Batch JSONL cho LLM-as-a-Judge RAFT tiếng Việt.
 
 Script chỉ đọc exact Hugging Face revisions, render prompt/schema và ghi artifact
 local. Script KHÔNG gọi OpenAI API và KHÔNG push score lên Hugging Face.
@@ -12,7 +12,9 @@ Test cohort LAW calibration::
 Full LAW calibration (chỉ tạo file để upload thủ công)::
 
     HF_TOKEN=... uv run --frozen python src/benchmark/prepare_llm_judge_batch.py \
-      --mode full --domain law --subset calibration
+      --mode full --domain law --subset calibration \
+      --prediction-revision <40-char-SHA> --model-scope all \
+      --judge-model gpt-4o-mini-2024-07-18 --num-shards 16
 """
 
 from __future__ import annotations
@@ -46,15 +48,20 @@ except ImportError:
         validate_strict_schema_contract,
     )
 
+try:
+    from .model_registry import MODEL_SCOPES, registry_index
+except ImportError:
+    from model_registry import MODEL_SCOPES, registry_index
 
-BATCH_PROTOCOL_VERSION = "vi_raft_openai_batch_judge_e5_1_v1"
+
+BATCH_PROTOCOL_VERSION = "vi_raft_openai_batch_judge_v2"
 SHARD_MANIFEST_VERSION = "vi_raft_openai_batch_shards_v1"
 COHORT_VERSION = "vi_raft_law_judge_test_cohort_v1"
 PROMPT_VERSIONS = {
     "context": "judge_context_sufficiency_vi_v1",
     "answer": "judge_answer_quality_vi_v1",
 }
-DEFAULT_JUDGE_MODEL = "gpt-4o-2024-11-20"
+DEFAULT_JUDGE_MODEL = "gpt-4o-mini-2024-07-18"
 DEFAULT_ENDPOINT = "/v1/chat/completions"
 DEFAULT_MAX_COMPLETION_TOKENS = 1_200
 DEFAULT_TEST_SIZE = 24
@@ -68,7 +75,7 @@ DEFAULT_GOLD_REVISION = "8037679f6333fd7478e6ede0de95eb235b2634b1"
 DEFAULT_RAG_DATASET_ID = "strongpear/vi_raft_rag_benchmark_v2"
 DEFAULT_RAG_REVISION = "e4455cc49dd63eee4bcee335805ef6c9affca80b"
 DEFAULT_PREDICTION_DATASET_ID = "strongpear/vi_raft_predictions_v2"
-DEFAULT_PREDICTION_REVISION = "17b7af741d524630e373c35f39e3c838453de412"
+DEFAULT_PREDICTION_REVISION = None
 
 PROMPT_DIR = Path(__file__).resolve().parent / "prompts"
 PROMPT_PATHS = {
@@ -140,6 +147,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rag-benchmark-revision", default=DEFAULT_RAG_REVISION)
     parser.add_argument("--prediction-dataset-id", default=DEFAULT_PREDICTION_DATASET_ID)
     parser.add_argument("--prediction-revision", default=DEFAULT_PREDICTION_REVISION)
+    parser.add_argument(
+        "--model-scope",
+        choices=MODEL_SCOPES,
+        default="all",
+        help="Mặc định judge đủ B0/L0 và best/last S1–S7.",
+    )
 
     parser.add_argument("--gold-file", default=None, help="Local parquet/save_to_disk dành cho test.")
     parser.add_argument("--rag-benchmark-file", default=None)
@@ -206,6 +219,41 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("Local test phải truyền đủ gold/rag/prediction file.")
     if args.mode == "full" and any(local_files):
         raise ValueError("Full mode chỉ đọc exact Hugging Face revisions, không nhận local file.")
+
+
+def select_registered_predictions(
+    predictions: Dataset,
+    domain: str,
+    model_scope: str,
+) -> Dataset:
+    expected = registry_index(domain, model_scope)
+    selected = predictions.filter(lambda row: row["model_key"] in expected)
+    actual_keys = set(selected["model_key"])
+    if actual_keys != set(expected):
+        raise ValueError(
+            "Prediction warehouse chưa đủ frozen model scope; "
+            f"missing={sorted(set(expected) - actual_keys)}."
+        )
+    for index, row in enumerate(selected):
+        registered = expected[row["model_key"]]
+        actual = (
+            row["model_id"],
+            row["model_revision"],
+            row["scenario_id"],
+            row["checkpoint_role"],
+        )
+        wanted = (
+            registered.model_id,
+            registered.model_revision,
+            registered.scenario_id,
+            registered.checkpoint_role,
+        )
+        if actual != wanted:
+            raise ValueError(
+                f"Prediction row {index} lệch frozen registry cho "
+                f"{row['model_key']}: expected={wanted}, actual={actual}."
+            )
+    return selected
 
 
 def _load_local(path: str, split: str) -> Dataset:
@@ -933,6 +981,7 @@ def write_artifacts(
         "judge_model": args.judge_model,
         "max_completion_tokens": args.max_completion_tokens,
         "num_shards": args.num_shards,
+        "model_scope": args.model_scope,
         "gold_revision": args.gold_revision,
         "rag_benchmark_revision": args.rag_benchmark_revision,
         "prediction_revision": args.prediction_revision,
@@ -1006,6 +1055,7 @@ def write_artifacts(
             "domain": args.domain,
             "subset": args.subset,
             "evaluation_views": sorted(args.evaluation_views),
+            "model_scope": args.model_scope,
             "layer": "A_end_to_end_rag",
         },
         "openai_batch_contract": {
@@ -1080,6 +1130,9 @@ def main() -> None:
     validate_args(args)
     token = os.environ.get("HF_TOKEN")
     golden, rag, predictions = load_sources(args, token)
+    predictions = select_registered_predictions(
+        predictions, args.domain, args.model_scope
+    )
     source_audit = validate_sources(golden, rag, predictions, args)
     selected_gold, selected_rag, selected_predictions, strata = select_scope(
         golden, rag, predictions, args

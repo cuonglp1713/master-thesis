@@ -214,7 +214,58 @@ def build_run(root):
     return run_dir, submitted_path
 
 
+def build_official_run(root):
+    run_dir, _ = build_run(root)
+    request_path = run_dir / "openai_batch_requests.jsonl"
+    requests = [json.loads(line) for line in request_path.read_text().splitlines()]
+    for request in requests:
+        request["body"]["model"] = RETURNED_MODEL
+    write_jsonl(request_path, requests)
+
+    manifest_path = run_dir / "request_manifest.parquet"
+    manifest_rows = pq.read_table(manifest_path).to_pylist()
+    request_by_id = {row["custom_id"]: row for row in requests}
+    for row in manifest_rows:
+        row["judge_model_requested"] = RETURNED_MODEL
+        row["request_sha256"] = stable_json_hash(request_by_id[row["custom_id"]])
+    pq.write_table(pa.Table.from_pylist(manifest_rows), manifest_path)
+
+    run_manifest_path = run_dir / "request_manifest.json"
+    run_manifest = json.loads(run_manifest_path.read_text())
+    run_manifest["mode"] = "full"
+    run_manifest["artifacts"]["request_jsonl_sha256"] = sha256_file(request_path)
+    run_manifest["artifacts"]["request_manifest_rows_sha256"] = stable_json_hash(
+        manifest_rows
+    )
+    run_manifest_path.write_text(json.dumps(run_manifest), encoding="utf-8")
+    return run_dir, request_path
+
+
 class ScoreLlmMetricsTest(unittest.TestCase):
+    def test_full_mini_run_is_officially_eligible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_dir, submitted = build_official_run(root)
+            output = run_dir / "batch_official_output.jsonl"
+            write_jsonl(
+                output,
+                [
+                    make_batch_row("ctx-a", context_result()),
+                    make_batch_row("ans-a", answer_result()),
+                ],
+            )
+            _, report = ingest_batch(
+                run_dir=run_dir,
+                submitted_jsonl=submitted,
+                batch_output_jsonl=output,
+                batch_id="batch_official",
+                output_dir=root / "parsed",
+            )
+            self.assertEqual(report["mode"], "full")
+            self.assertTrue(report["eligible_for_official_benchmark"])
+            self.assertEqual(report["models"]["submitted"], RETURNED_MODEL)
+            self.assertEqual(report["counts"]["failed_judge_rows"], 0)
+
     def test_ingests_audited_merged_shard_output_with_source_batch_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -1,7 +1,8 @@
-"""Parse và audit OpenAI Batch output cho LLM-as-a-Judge (E5.2).
+"""Parse, audit and optionally publish OpenAI Batch LLM-judge scores.
 
-E5.2 chỉ chạy ở ``--mode test`` và chỉ ghi artifact local. Script không gọi
-OpenAI, không push Hugging Face và không biến request lỗi thành score 0.
+``test`` mode only writes local diagnostics. ``full`` mode accepts only the
+frozen mini judge, requires zero failed rows, replaces the corresponding Hub
+``judge`` split and reloads the exact output revision for an integrity audit.
 """
 
 from __future__ import annotations
@@ -10,7 +11,9 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import re
+import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +22,8 @@ from typing import Any, Mapping, Sequence
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from datasets import Dataset, load_dataset
+from huggingface_hub import HfApi
 
 try:
     from .judge_schema import (
@@ -34,8 +39,10 @@ except ImportError:
     )
 
 
-PARSER_VERSION = "vi_raft_llm_judge_ingest_e5_2_v2"
-OFFICIAL_JUDGE_MODEL = "gpt-4o-2024-11-20"
+PARSER_VERSION = "vi_raft_llm_judge_ingest_v3"
+OFFICIAL_JUDGE_MODEL = "gpt-4o-mini-2024-07-18"
+DEFAULT_OUTPUT_DATASET_ID = "strongpear/vi_raft_scores_v2"
+DEFAULT_OUTPUT_CONFIG = "judge"
 MODEL_SNAPSHOT_SUFFIX = re.compile(r"-\d{4}-\d{2}-\d{2}$")
 BATCH_ID_PATTERN = re.compile(r"(batch_[A-Za-z0-9]+)")
 PAYLOAD_PATTERN = re.compile(
@@ -64,7 +71,7 @@ class JudgeRowError(ValueError):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mode", choices=["test"], default="test")
+    parser.add_argument("--mode", choices=["test", "full"], default="test")
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--submitted-jsonl", required=True)
     parser.add_argument("--batch-output-jsonl", required=True)
@@ -72,6 +79,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch-id", default=None)
     parser.add_argument("--model-override-audit", default=None)
     parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--output-dataset-id", default=DEFAULT_OUTPUT_DATASET_ID)
+    parser.add_argument("--output-config", default=DEFAULT_OUTPUT_CONFIG)
+    parser.add_argument("--push-to-hub", action="store_true")
+    parser.add_argument("--public", action="store_true")
+    parser.add_argument("--max-shard-size", default="500MB")
     return parser.parse_args()
 
 
@@ -213,8 +225,9 @@ def validate_request_bundle(
     if not run_manifest_path.is_file() or not parquet_path.is_file():
         raise FileNotFoundError("Run directory thiếu request_manifest.json/parquet.")
     run_manifest = json.loads(run_manifest_path.read_text(encoding="utf-8"))
-    if run_manifest.get("mode") != "test":
-        raise ValueError("E5.2 hiện chỉ ingest run mode=test.")
+    run_mode = run_manifest.get("mode")
+    if run_mode not in {"test", "full"}:
+        raise ValueError(f"Run manifest mode không hỗ trợ: {run_mode!r}.")
     manifest_rows = pq.read_table(parquet_path).to_pylist()
     manifest_by_id = index_unique(manifest_rows, "request manifest")
 
@@ -289,6 +302,15 @@ def validate_request_bundle(
             len(manifest_rows),
         )
 
+    if run_mode == "full":
+        if source_model != OFFICIAL_JUDGE_MODEL:
+            raise ValueError(
+                "Full judge run phải dùng exact frozen model "
+                f"{OFFICIAL_JUDGE_MODEL}, nhận {source_model}."
+            )
+        if submitted_model != source_model:
+            raise ValueError("Full judge run không cho phép model override.")
+
     return {
         "run_manifest": run_manifest,
         "manifest_rows": manifest_rows,
@@ -299,6 +321,7 @@ def validate_request_bundle(
         "submitted_model": submitted_model,
         "model_override": submitted_model != source_model,
         "model_override_audit": override_audit,
+        "mode": run_mode,
         "original_jsonl": original_jsonl,
         "submitted_jsonl": submitted_jsonl,
     }
@@ -555,6 +578,7 @@ def materialize_results(
     failed_rows: list[dict[str, Any]] = []
     repair_requests: list[dict[str, Any]] = []
 
+    official_eligible = bundle["mode"] == "full" and not bundle["model_override"]
     for manifest_row in sorted(bundle["manifest_rows"], key=lambda row: row["request_index"]):
         custom_id = manifest_row["custom_id"]
         batch_row = batch_rows_by_id[custom_id]
@@ -575,7 +599,7 @@ def materialize_results(
                 "judge_model_manifest": bundle["source_model"],
                 "judge_model_submitted": bundle["submitted_model"],
                 "test_model_override": bundle["model_override"],
-                "eligible_for_official_benchmark": False,
+                "eligible_for_official_benchmark": official_eligible,
                 "judge_status": parsed["judge_status"],
                 "judge_error_code": parsed["judge_error_code"],
                 "judge_error": parsed["judge_error"],
@@ -779,7 +803,7 @@ def result_preview(
     report: Mapping[str, Any], failed_rows: Sequence[Mapping[str, Any]]
 ) -> str:
     lines = [
-        "# E5.2 LLM judge test ingest",
+        "# LLM judge Batch ingest",
         "",
         f"- Status: `{report['status']}`",
         f"- Batch: `{report['openai_batch_id']}`",
@@ -788,7 +812,8 @@ def result_preview(
         f"- Requests: `{report['counts']['batch_rows']}`",
         f"- Completed judge rows: `{report['counts']['completed_judge_rows']}`",
         f"- Failed/repair rows: `{report['counts']['failed_judge_rows']}`",
-        "- Eligible for official benchmark: `false`",
+        "- Eligible for official benchmark: "
+        f"`{str(report['eligible_for_official_benchmark']).lower()}`",
         "",
         "## Answer metrics: strict và diagnostic salvage",
         "",
@@ -809,8 +834,9 @@ def result_preview(
     lines.extend(
         [
             "",
-            "> Diagnostic salvage chỉ phục vụ test-local E5.2/E5.3. Row semantic-failed "
-            "vẫn nằm trong repair manifest và không đủ chuẩn làm score chính thức.",
+            "> Diagnostic salvage không được dùng làm score chính thức. Row "
+            "semantic-failed luôn nằm trong repair manifest; full mode phải repair "
+            "đến khi failure bằng 0 trước khi push Hub.",
         ]
     )
     lines.extend(["", "## Failures", ""])
@@ -982,11 +1008,15 @@ def ingest_batch(
         "status": "PASS" if not failed_rows else "PASS_WITH_REPAIR_REQUIRED",
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "parser_version": PARSER_VERSION,
-        "mode": "test",
+        "mode": bundle["mode"],
         "openai_batch_id": batch_id,
         "source_openai_batch_ids": source_openai_batch_ids,
         "sharded_batch_merge": bool(source_openai_batch_ids),
-        "eligible_for_official_benchmark": False,
+        "eligible_for_official_benchmark": (
+            bundle["mode"] == "full"
+            and not bundle["model_override"]
+            and not failed_rows
+        ),
         "hub_pushed": False,
         "counts": {
             "manifest_rows": len(bundle["manifest_rows"]),
@@ -1085,8 +1115,79 @@ def ingest_batch(
     return output_dir, report
 
 
+def push_official_scores(
+    output_dir: Path,
+    report: dict[str, Any],
+    args: argparse.Namespace,
+    token: str,
+) -> str:
+    if report["mode"] != "full" or not report["eligible_for_official_benchmark"]:
+        raise ValueError("Chỉ full run không failure mới được push official judge scores.")
+    if report["counts"]["failed_judge_rows"]:
+        raise ValueError("Còn failed judge rows; phải chạy repair trước khi push.")
+    split = report["source_run_manifest"]["scope"]
+    split_name = f"{split['domain']}_{split['subset']}"
+    answer_path = output_dir / report["artifacts"]["answer_results"]
+    scores = Dataset.from_parquet(str(answer_path))
+    if not len(scores):
+        raise ValueError("Official judge score dataset rỗng.")
+    if not all(scores["eligible_for_official_benchmark"]):
+        raise ValueError("Có judge row không đủ điều kiện official benchmark.")
+    scores.push_to_hub(
+        args.output_dataset_id,
+        config_name=args.output_config,
+        split=split_name,
+        private=not args.public,
+        token=token,
+        commit_message=(
+            f"Replace {split_name} with {len(scores)} official "
+            f"{OFFICIAL_JUDGE_MODEL} judge rows"
+        ),
+        max_shard_size=args.max_shard_size,
+    )
+    api = HfApi(token=token)
+    data_revision = api.dataset_info(args.output_dataset_id).sha
+    run_id = report["source_run_manifest"]["run_id"]
+    with tempfile.TemporaryDirectory(prefix="llm-judge-manifest-") as directory:
+        manifest_path = Path(directory) / "manifest.json"
+        manifest_path.write_text(
+            stable_json(report, indent=2) + "\n", encoding="utf-8"
+        )
+        api.upload_file(
+            path_or_fileobj=manifest_path,
+            path_in_repo=f"runs/judge/{run_id}.json",
+            repo_id=args.output_dataset_id,
+            repo_type="dataset",
+            token=token,
+            parent_commit=data_revision,
+            commit_message=f"Add official judge manifest for {split_name}",
+        )
+    final_revision = api.dataset_info(args.output_dataset_id).sha
+    reloaded = load_dataset(
+        args.output_dataset_id,
+        args.output_config,
+        split=split_name,
+        revision=final_revision,
+        token=token,
+    )
+    if set(reloaded["custom_id"]) != set(scores["custom_id"]):
+        raise AssertionError("Post-push judge custom_id membership không khớp.")
+    if len(reloaded) != len(scores):
+        raise AssertionError("Post-push judge row count không khớp.")
+    print(
+        "Post-push official judge audit: PASS; "
+        f"dataset={args.output_dataset_id}@{final_revision}; "
+        f"config={args.output_config}; split={split_name}; rows={len(reloaded)}."
+    )
+    return final_revision
+
+
 def main() -> None:
     args = parse_args()
+    if args.push_to_hub and args.mode != "full":
+        raise ValueError("--push-to-hub chỉ dùng cùng --mode full.")
+    if args.mode == "full" and not args.push_to_hub:
+        print("Full ingest dry-run: sẽ audit đầy đủ nhưng chưa ghi Hub.")
     output_dir, report = ingest_batch(
         run_dir=Path(args.run_dir),
         submitted_jsonl=Path(args.submitted_jsonl),
@@ -1098,8 +1199,25 @@ def main() -> None:
         ),
         output_dir=Path(args.output_dir) if args.output_dir else None,
     )
+    if report["mode"] != args.mode:
+        raise ValueError(
+            f"CLI mode={args.mode} không khớp run manifest mode={report['mode']}."
+        )
+    if args.push_to_hub:
+        token = os.environ.get("HF_TOKEN")
+        if not token:
+            raise ValueError("Thiếu HF_TOKEN để push official judge scores.")
+        revision = push_official_scores(output_dir, report, args, token)
+        report["hub_pushed"] = True
+        report["output_dataset"] = {
+            "dataset_id": args.output_dataset_id,
+            "config": args.output_config,
+            "revision": revision,
+        }
+        report_path = output_dir / "ingest_report.json"
+        report_path.write_text(stable_json(report, indent=2) + "\n", encoding="utf-8")
     print(
-        "E5.2 Batch ingest: "
+        "LLM judge Batch ingest: "
         f"{report['status']}; requests={report['counts']['batch_rows']}; "
         f"completed={report['counts']['completed_judge_rows']}; "
         f"failed={report['counts']['failed_judge_rows']}; "

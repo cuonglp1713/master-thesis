@@ -127,6 +127,34 @@ class MergeLlmJudgeBatchOutputsTest(unittest.TestCase):
                     output_dir=root / "merged",
                 )
 
+    def test_accepts_repair_batch_spanning_original_shards(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_dir, output_1, output_2 = build_sharded_run(root)
+            write_jsonl(output_1, [{"custom_id": "ctx-a"}])
+            write_jsonl(output_2, [{"custom_id": "ans-b"}])
+            repair = root / "batch_repair789_output.jsonl"
+            write_jsonl(repair, [{"custom_id": "ans-c"}, {"custom_id": "ctx-d"}])
+
+            merged_dir, manifest = merge_batch_outputs(
+                run_dir=run_dir,
+                batch_output_jsonls=[output_1, output_2, repair],
+                output_dir=root / "merged",
+            )
+            merged_path = merged_dir / manifest["artifacts"]["merged_output_jsonl"]
+            rows = [json.loads(line) for line in merged_path.read_text().splitlines()]
+            self.assertEqual(len(rows), 4)
+            self.assertEqual(
+                manifest["source_openai_batch_ids"],
+                ["batch_alpha123", "batch_beta456", "batch_repair789"],
+            )
+            repair_source = next(
+                row
+                for row in manifest["source_files"]
+                if row["source_batch_id"] == "batch_repair789"
+            )
+            self.assertEqual(repair_source["batch_shard_indices"], [1, 2])
+
 
 if __name__ == "__main__":
     unittest.main()

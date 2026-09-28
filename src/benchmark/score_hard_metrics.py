@@ -27,6 +27,11 @@ from typing import Iterable, Mapping, Sequence
 import sacrebleu
 from datasets import Dataset, Features, Value, load_dataset
 from huggingface_hub import HfApi
+
+try:
+    from .model_registry import MODEL_SCOPES, registry_index
+except ImportError:
+    from model_registry import MODEL_SCOPES, registry_index
 from sacrebleu.metrics import CHRF
 
 
@@ -209,6 +214,12 @@ def parse_args() -> argparse.Namespace:
         choices=["R3", "R5"],
         default=["R3", "R5"],
         help="Mặc định chấm cả hai view Lớp A; có thể chọn riêng R3 hoặc R5 khi dry-run.",
+    )
+    parser.add_argument(
+        "--model-scope",
+        choices=MODEL_SCOPES,
+        default="all",
+        help="Official full rerun dùng all = B0/L0 và best/last của S1–S7.",
     )
     parser.add_argument("--output-dataset-id", default=DEFAULT_OUTPUT_DATASET_ID)
     parser.add_argument("--output-config", default=DEFAULT_OUTPUT_CONFIG)
@@ -483,6 +494,43 @@ def select_predictions(
     return predictions.filter(lambda row: row["benchmark_id"] in selected_ids)
 
 
+def select_registered_predictions(
+    predictions: Dataset,
+    domain: str,
+    model_scope: str,
+) -> Dataset:
+    """Select and fail-closed against the frozen full-model registry."""
+    expected = registry_index(domain, model_scope)
+    selected = predictions.filter(lambda row: row["model_key"] in expected)
+    actual_keys = set(selected["model_key"])
+    if actual_keys != set(expected):
+        raise ValueError(
+            "Prediction warehouse chưa đủ frozen model scope; "
+            f"missing={sorted(set(expected) - actual_keys)}, "
+            f"unexpected={sorted(actual_keys - set(expected))}."
+        )
+    for index, row in enumerate(selected):
+        registered = expected[row["model_key"]]
+        actual = (
+            row["model_id"],
+            row["model_revision"],
+            row["scenario_id"],
+            row["checkpoint_role"],
+        )
+        wanted = (
+            registered.model_id,
+            registered.model_revision,
+            registered.scenario_id,
+            registered.checkpoint_role,
+        )
+        if actual != wanted:
+            raise ValueError(
+                f"Prediction row {index} lệch frozen registry cho "
+                f"{row['model_key']}: expected={wanted}, actual={actual}."
+            )
+    return selected
+
+
 def materialize_hard_scores(
     predictions: Dataset,
     golden: Dataset,
@@ -711,6 +759,7 @@ def build_manifest(
             "subset": args.subset,
             "split": f"{args.domain}_{args.subset}",
             "evaluation_views": sorted(args.evaluation_views),
+            "model_scope": args.model_scope,
             "layer": "A_end_to_end_rag",
         },
         "sources": {
@@ -797,6 +846,8 @@ def main() -> None:
         raise ValueError("Không push official scores khi --allow-incomplete-models.")
     if args.push_to_hub and set(args.evaluation_views) != {"R3", "R5"}:
         raise ValueError("Official scores v2 phải chấm và push đồng thời đủ R3 + R5.")
+    if args.push_to_hub and args.model_scope != "all":
+        raise ValueError("Official hard-score split phải dùng --model-scope all.")
 
     token = os.environ.get("HF_TOKEN")
     if not token:
@@ -822,6 +873,9 @@ def main() -> None:
     allowed_views = set(args.evaluation_views)
     predictions = predictions.filter(
         lambda row: row["evaluation_view"] in allowed_views
+    )
+    predictions = select_registered_predictions(
+        predictions, args.domain, args.model_scope
     )
     source_audit = validate_sources(golden, predictions, args, prediction_revision)
     selected = select_predictions(

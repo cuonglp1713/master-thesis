@@ -1,6 +1,0 @@
-model_key,scenario_label,scenario_order,paired_n,win_rate,tie_rate,loss_rate,mean_token_f1_delta
-l0_qg:legacy,L0 Q+G,1,200,0.99,0.0,0.01,0.5592876273091693
-s1_p100d3:last,S1 P100-3D,2,200,0.99,0.0,0.01,0.5615702812614277
-s2_p80d3:last,S2 P80-3D,3,200,0.98,0.0,0.02,0.5620943937248745
-s3_p60d3:last,S3 P60-3D,4,200,0.975,0.0,0.025,0.5556449128648239
-s4_p40d3:last,S4 P40-3D,5,200,0.97,0.0,0.03,0.5520872579794538

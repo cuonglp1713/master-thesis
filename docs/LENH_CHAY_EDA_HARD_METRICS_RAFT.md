@@ -1,5 +1,11 @@
 # Lệnh chạy EDA hard metrics RAFT
 
+> Cập nhật 28/09/2026: benchmark chính thức phải chạy đủ registry full-model
+> rồi mới dùng EDA. Xem thứ tự và lệnh production tại
+> [`README_BENCHMARK_FULL_MODELS.md`](README_BENCHMARK_FULL_MODELS.md). Những
+> mô tả thiếu S5–S7 phía dưới chỉ phản ánh pilot lịch sử, không phải coverage
+> hiện tại.
+
 **Script:** `src/benchmark/eda_hard_metrics.py`  
 **Input mặc định:** `strongpear/vi_raft_scores_v2`, config `hard`
 **EDA protocol:** `vi_raft_hard_eda_rag_v2`
@@ -64,9 +70,9 @@ uv run python src/benchmark/eda_hard_metrics.py \
 
 Luồng production vẫn là đọc Hugging Face bằng exact revision.
 
-## 4. Artifact hiện sinh được với LAW calibration
+## 4. Artifact sinh cho full-model matrix
 
-Với B0, L0 và best/last của S1–S4, script sinh tám nhóm figure:
+Với B0, L0 và best/last của S1–S7, script sinh các nhóm figure:
 
 | File | Câu hỏi trả lời |
 |---|---|
@@ -93,8 +99,8 @@ eda_manifest.json
 skipped_plots.json
 ```
 
-`model_inventory.csv` liệt kê cả S5–S7 chưa sẵn sàng với trạng thái `missing`,
-không tạo row điểm giả và không xem model thiếu là 0 điểm.
+`model_inventory.csv` phải liệt kê đủ S1–S7. Nếu scenario nào mang trạng thái
+`missing`, full-model score split chưa hợp lệ và phải dừng để chạy bù.
 
 ## 5. Figure tự kích hoạt khi có thêm model/view
 

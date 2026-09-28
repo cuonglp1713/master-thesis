@@ -1,11 +1,10 @@
-"""Tạo EDA test-local từ output E5.2/E5.3 LLM-as-a-Judge đã parse.
+"""Tạo EDA từ output LLM-as-a-Judge đã parse.
 
-Script này dành cho regression/diagnostic bằng model thực tế được ghi trong
-``ingest_report.json`` (GPT-4o-mini ở E5.2 hoặc GPT-4o ở E5.3). Nó không gọi
-API, không đọc hoặc ghi Hugging Face, không tạo weighted overall score và luôn
-đóng dấu ``NOT FOR THESIS RESULTS`` lên figure. E5.6 chính thức sau này sẽ đọc
-score warehouse GPT-4o đã freeze; không được dùng nhầm artifact test này làm
-kết quả luận văn.
+Script tự nhận diện ``test`` hoặc ``full`` từ ``ingest_report.json``. Test run
+luôn mang watermark ``NOT FOR THESIS RESULTS``; full run chỉ được xem là
+official khi parser xác nhận đúng judge snapshot đã khóa và không còn failure.
+Script không gọi API, không ghi Hugging Face và không tạo weighted overall
+score.
 """
 
 from __future__ import annotations
@@ -25,7 +24,11 @@ import numpy as np
 import pyarrow.parquet as pq
 
 
-EDA_VERSION = "vi_raft_llm_judge_diagnostic_eda_v2"
+EDA_VERSION = "vi_raft_llm_judge_eda_v3"
+SUPPORTED_PARSER_VERSIONS = {
+    "vi_raft_llm_judge_ingest_e5_2_v2",
+    "vi_raft_llm_judge_ingest_v3",
+}
 POSITIVE_METRICS = (
     ("correctness", "Correctness"),
     ("completeness", "Completeness"),
@@ -66,6 +69,16 @@ LABEL_COLORS = {
     "uncertain": "#9D755D",
 }
 VIEW_COLORS = {"R3": "#4C78A8", "R5": "#F58518"}
+CHECKPOINT_ORDER = {
+    "base-model": 0,
+    "legacy-final": 0,
+    "last-full-epoch": 1,
+    "best-eval-loss": 2,
+}
+CHECKPOINT_SUFFIX = {
+    "last-full-epoch": "L",
+    "best-eval-loss": "B",
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -73,7 +86,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--parsed-dir",
         required=True,
-        help="Folder output của score_llm_metrics.py E5.2 v2.",
+        help="Folder output của score_llm_metrics.py.",
     )
     parser.add_argument(
         "--score-policy",
@@ -154,10 +167,15 @@ def validate_inputs(
 ) -> dict[str, Any]:
     if not answer_rows or not context_rows or not model_summary:
         raise ValueError("EDA input rỗng.")
-    if report.get("eligible_for_official_benchmark") is not False:
-        raise ValueError("Script diagnostic chỉ nhận E5.2 test artifact không official.")
-    if report.get("parser_version") != "vi_raft_llm_judge_ingest_e5_2_v2":
-        raise ValueError("Cần chạy lại score_llm_metrics.py parser v2 trước EDA.")
+    mode = report.get("mode", "test")
+    if mode not in {"test", "full"}:
+        raise ValueError(f"Mode trong ingest report không hợp lệ: {mode}.")
+    if report.get("parser_version") not in SUPPORTED_PARSER_VERSIONS:
+        raise ValueError("Cần chạy lại score_llm_metrics.py bằng parser được hỗ trợ.")
+    if mode == "full" and report.get("eligible_for_official_benchmark") is not True:
+        raise ValueError(
+            "Full EDA yêu cầu official ingest không failure; hãy repair rồi parse lại."
+        )
     required_answer = {
         "prediction_id",
         "benchmark_id",
@@ -190,6 +208,7 @@ def validate_inputs(
         "models": len({row["model_key"] for row in answer_rows}),
         "views": sorted({str(row["evaluation_view"]) for row in answer_rows}),
         "returned_models": returned_models,
+        "mode": mode,
         "failed_rows": sum(not bool(row["strict_judge_valid"]) for row in answer_rows)
         + sum(not bool(row["strict_judge_valid"]) for row in context_rows),
     }
@@ -208,10 +227,24 @@ def sorted_models(model_summary: Sequence[Mapping[str, Any]]) -> list[tuple[str,
             str(row.get("checkpoint_role") or ""),
         )
     output = []
-    for model_key, (scenario_id, _) in by_model.items():
+    for model_key, (scenario_id, checkpoint_role) in by_model.items():
         order, short, label = scenario_meta(scenario_id)
-        output.append((model_key, short, label, order))
-    return [(model, short, label) for model, short, label, _ in sorted(output, key=lambda x: x[3])]
+        suffix = CHECKPOINT_SUFFIX.get(checkpoint_role)
+        display_short = f"{short}-{suffix}" if suffix else short
+        display_label = f"{label} ({suffix})" if suffix else label
+        output.append(
+            (
+                model_key,
+                display_short,
+                display_label,
+                order,
+                CHECKPOINT_ORDER.get(checkpoint_role, 99),
+            )
+        )
+    return [
+        (model, short, label)
+        for model, short, label, _, _ in sorted(output, key=lambda x: (x[3], x[4]))
+    ]
 
 
 def summary_index(
@@ -224,22 +257,24 @@ def summary_index(
     }
 
 
-def add_diagnostic_footer(fig, report: Mapping[str, Any], policy: str) -> None:
+def add_run_footer(fig, report: Mapping[str, Any], policy: str) -> None:
     model = ", ".join(report["models"]["returned"])
     source_manifest = report.get("source_run_manifest", {})
     benchmark_rows = source_manifest.get("cohort", {}).get("benchmark_rows", "?")
     scope = source_manifest.get("scope", {})
     domain = str(scope.get("domain", "unknown")).upper()
     subset = str(scope.get("subset", "unknown"))
+    mode = str(report.get("mode", "test"))
+    official = bool(report.get("eligible_for_official_benchmark"))
+    warning = "" if mode == "full" and official else " · NOT FOR THESIS RESULTS"
     fig.text(
         0.5,
         0.005,
-        f"{domain} {subset} test{benchmark_rows} · {model} · policy={policy} · "
-        "NOT FOR THESIS RESULTS",
+        f"{domain} {subset} · n={benchmark_rows} · {model} · policy={policy}{warning}",
         ha="center",
         fontsize=8,
-        color="#A33A3A",
-        fontweight="bold",
+        color="#444444" if not warning else "#A33A3A",
+        fontweight="normal" if not warning else "bold",
     )
 
 
@@ -290,7 +325,7 @@ def plot_metric_facets(
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, ncols=max(1, len(labels)), loc="upper center", bbox_to_anchor=(0.5, 0.945))
     fig.suptitle("LLM judge theo từng chiều và kịch bản", y=0.99, fontweight="bold")
-    add_diagnostic_footer(fig, report, policy)
+    add_run_footer(fig, report, policy)
     fig.tight_layout(rect=(0, 0.035, 1, 0.91))
     paths = save_figure(fig, output_dir / "01_metric_facets_by_model", formats, dpi)
     plt.close(fig)
@@ -337,7 +372,7 @@ def plot_metric_heatmaps(
         ax.tick_params(axis="x", rotation=35)
         ax.tick_params(axis="y", rotation=0)
     fig.suptitle("Heatmap điểm theo model/view (domain risk: thấp hơn tốt hơn)", y=1.02)
-    add_diagnostic_footer(fig, report, policy)
+    add_run_footer(fig, report, policy)
     fig.tight_layout(rect=(0, 0.04, 1, 0.98))
     paths = save_figure(fig, output_dir / "02_metric_heatmaps", formats, dpi)
     plt.close(fig)
@@ -358,6 +393,7 @@ def plot_p_sweep(
         str(row["scenario_id"]): str(row["model_key"])
         for row in model_summary
         if str(row["scenario_id"]) in P_SWEEP
+        and str(row.get("checkpoint_role")) == "last-full-epoch"
     }
     if set(scenarios) != set(P_SWEEP):
         return []
@@ -387,7 +423,7 @@ def plot_p_sweep(
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, ncols=max(1, len(labels)), loc="upper center", bbox_to_anchor=(0.5, 0.945))
     fig.suptitle("P-sweep S1–S4: độ nhạy theo tỷ lệ golden context", y=0.99)
-    add_diagnostic_footer(fig, report, policy)
+    add_run_footer(fig, report, policy)
     fig.tight_layout(rect=(0, 0.04, 1, 0.91))
     paths = save_figure(fig, output_dir / "03_p_sweep_3docs", formats, dpi)
     plt.close(fig)
@@ -447,7 +483,7 @@ def plot_context_distribution(
     ax.set_ylabel("Tỷ lệ câu hỏi")
     ax.set_title("Mức đầy đủ của context truy xuất R3/R5")
     ax.legend(ncols=2, loc="upper center", bbox_to_anchor=(0.5, 1.0))
-    add_diagnostic_footer(fig, report, policy)
+    add_run_footer(fig, report, policy)
     fig.tight_layout(rect=(0, 0.04, 1, 0.94))
     paths = save_figure(fig, output_dir / "04_context_sufficiency_distribution", formats, dpi)
     plt.close(fig)
@@ -463,14 +499,20 @@ def plot_coverage(
 ) -> tuple[list[str], list[dict[str, Any]]]:
     plt, _ = configure_plotting()
     grouped: dict[tuple[str, str, str], list[Mapping[str, Any]]] = defaultdict(list)
-    metadata: dict[str, str] = {}
+    metadata: dict[str, tuple[str, str]] = {}
     for row in answer_rows:
         model = str(row["model_key"])
         view = str(row["evaluation_view"])
         scenario = str(row["scenario_id"])
         grouped[(model, view, scenario)].append(row)
-        metadata[model] = scenario
-    models = sorted(metadata, key=lambda model: scenario_meta(metadata[model])[0])
+        metadata[model] = (scenario, str(row.get("checkpoint_role") or ""))
+    models = sorted(
+        metadata,
+        key=lambda model: (
+            scenario_meta(metadata[model][0])[0],
+            CHECKPOINT_ORDER.get(metadata[model][1], 99),
+        ),
+    )
     views = sorted({key[1] for key in grouped})
     x = np.arange(len(models))
     width = 0.34
@@ -480,7 +522,8 @@ def plot_coverage(
         strict_rates = []
         diagnostic_rates = []
         for model in models:
-            rows = grouped[(model, view, metadata[model])]
+            scenario, checkpoint_role = metadata[model]
+            rows = grouped[(model, view, scenario)]
             total = len(rows)
             strict = sum(bool(row["strict_judge_valid"]) for row in rows)
             diagnostic = sum(bool(row["diagnostic_correctness_usable"]) for row in rows)
@@ -489,7 +532,8 @@ def plot_coverage(
             coverage_rows.append(
                 {
                     "model_key": model,
-                    "scenario_id": metadata[model],
+                    "scenario_id": scenario,
+                    "checkpoint_role": checkpoint_role,
                     "evaluation_view": view,
                     "rows_total": total,
                     "strict_valid_n": strict,
@@ -501,13 +545,19 @@ def plot_coverage(
         ax.bar(x - width / 2, strict_rates, width, label="Strict valid", color="#E45756")
         ax.bar(x + width / 2, diagnostic_rates, width, label="Diagnostic score usable", color="#54A24B")
         ax.set_title(view)
-        ax.set_xticks(x, [scenario_meta(metadata[model])[1] for model in models])
+        labels = []
+        for model in models:
+            scenario, checkpoint_role = metadata[model]
+            short = scenario_meta(scenario)[1]
+            suffix = CHECKPOINT_SUFFIX.get(checkpoint_role)
+            labels.append(f"{short}-{suffix}" if suffix else short)
+        ax.set_xticks(x, labels, rotation=45, ha="right")
         ax.set_ylim(0, 1.08)
     axes[0, 0].set_ylabel("Coverage")
     handles, labels = axes[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, ncols=2, loc="upper center", bbox_to_anchor=(0.5, 0.97))
     fig.suptitle("Coverage strict so với diagnostic salvage", y=1.04)
-    add_diagnostic_footer(fig, report, "diagnostic")
+    add_run_footer(fig, report, "coverage")
     fig.tight_layout(rect=(0, 0.04, 1, 0.91))
     paths = save_figure(fig, output_dir / "05_score_coverage", formats, dpi)
     plt.close(fig)
@@ -564,14 +614,18 @@ def build_eda(
         "context_sufficiency_distribution.csv",
         "score_coverage.csv",
     ]
+    is_official = bool(report.get("eligible_for_official_benchmark"))
+    mode = str(report.get("mode", "test"))
     manifest = {
         "eda_version": EDA_VERSION,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "score_policy": score_policy,
-        "eligible_for_official_benchmark": False,
+        "mode": mode,
+        "eligible_for_official_benchmark": is_official,
         "warning": (
-            "LLM judge test-local diagnostic; model được đọc từ ingest report; "
-            "NOT FOR THESIS RESULTS"
+            None
+            if is_official
+            else "LLM judge test-local diagnostic; NOT FOR THESIS RESULTS"
         ),
         "source": {
             "parsed_dir": str(parsed_dir),
@@ -595,11 +649,16 @@ def build_eda(
     domain = str(scope.get("domain", "unknown")).upper()
     subset = str(scope.get("subset", "unknown"))
     request_rows = report.get("counts", {}).get("manifest_rows", "unknown")
+    purpose = (
+        "Đây là full official run đủ điều kiện dùng trong luận văn."
+        if is_official
+        else "Đây là test/diagnostic run, không dùng trực tiếp làm kết quả luận văn."
+    )
     readme = (
-        "# LLM judge diagnostic EDA\n\n"
-        f"Kết quả này dùng `{returned_models}` trên fixed cohort "
-        f"`{benchmark_rows}` {domain} {subset} IDs để kiểm thử judge/parser và "
-        "biểu đồ. Không dùng trực tiếp làm kết quả luận văn.\n\n"
+        "# LLM judge EDA\n\n"
+        f"Kết quả dùng `{returned_models}` trên fixed cohort "
+        f"`{benchmark_rows}` {domain} {subset} IDs. {purpose}\n\n"
+        f"- Mode: `{mode}`\n"
         f"- Score policy: `{score_policy}`\n"
         f"- Batch: `{report['openai_batch_id']}`\n"
         f"- Parser: `{report['parser_version']}`\n"
@@ -623,7 +682,7 @@ def main() -> None:
     output_dir = (
         Path(args.output_dir)
         if args.output_dir
-        else Path("benchmark_artifacts/eda/llm_test") / parsed_dir.name
+        else Path("benchmark_artifacts/eda/llm") / parsed_dir.name
     )
     formats = tuple(item.strip().lower() for item in args.formats.split(",") if item.strip())
     manifest = build_eda(
@@ -634,7 +693,7 @@ def main() -> None:
         dpi=args.dpi,
     )
     print(
-        "LLM diagnostic EDA: PASS; "
+        "LLM EDA: PASS; "
         f"artifacts={len(manifest['artifacts'])}; output={output_dir.resolve()}"
     )
 
