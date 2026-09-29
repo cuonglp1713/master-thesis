@@ -167,6 +167,45 @@ class VietnameseHardMetricTest(unittest.TestCase):
         self.assertIsNone(scores[0]["bertscore_f1"])
         self.assertNotIn("reference_answer", scores.column_names)
 
+    def test_empty_generation_is_scored_as_empty_not_literal_none(self):
+        rows = make_prediction().to_list()
+        rows[0].update(
+            parsed_answer="",
+            parsed_reasoning=None,
+            parse_status="failed_empty",
+            generation_status="failed_empty_output",
+            output_text_sha256="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        )
+        predictions = Dataset.from_list(rows)
+        validation_gold = Dataset.from_list(
+            [
+                {
+                    "benchmark_id": "law-0001" if index == 0 else f"law-{index + 1:04d}",
+                    "domain": "law",
+                    "benchmark_subset": "calibration",
+                    "reference_answer": "Không được thực hiện hành vi này.",
+                    "benchmark_version": "vi_raft_golden_benchmark_v1",
+                }
+                for index in range(200)
+            ]
+        )
+        validate_sources(
+            validation_gold, predictions, make_args(), PREDICTION_REVISION
+        )
+        scores = materialize_hard_scores(
+            predictions, make_gold(), make_args(), PREDICTION_REVISION
+        )
+        audit = validate_hard_scores(scores, predictions)
+
+        self.assertEqual(audit["rows"], 1)
+        self.assertEqual(scores[0]["candidate_token_count"], 0)
+        self.assertEqual(scores[0]["token_f1"], 0.0)
+        self.assertEqual(scores[0]["rouge_l_f1"], 0.0)
+        self.assertFalse(scores[0]["parse_success"])
+        self.assertEqual(
+            scores[0]["metric_status"], "completed_empty_generation"
+        )
+
     def test_payload_tamper_is_detected(self):
         predictions = make_prediction()
         scores = materialize_hard_scores(

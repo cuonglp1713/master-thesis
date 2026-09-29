@@ -427,10 +427,16 @@ def validate_sources(
             raise ValueError(f"{label}: input_document_count không khớp view.")
         if row["protocol_version"] != "vi_raft_rag_inference_v2":
             raise ValueError(f"{label}: không phải inference protocol Lớp A v2.")
-        if row["generation_status"] != "completed":
-            raise ValueError(f"{label}: generation_status chưa completed.")
-        if not str(row["parsed_answer"] or "").strip():
-            raise ValueError(f"{label}: parsed_answer rỗng.")
+        generation_status = row["generation_status"]
+        answer = str(row["parsed_answer"] or "").strip()
+        if generation_status == "completed":
+            if not answer or str(row["parse_status"]).startswith("failed"):
+                raise ValueError(f"{label}: completed generation không hợp lệ.")
+        elif generation_status in {"failed_empty_output", "failed_empty_answer"}:
+            if answer or not str(row["parse_status"]).startswith("failed"):
+                raise ValueError(f"{label}: empty-generation contract không hợp lệ.")
+        else:
+            raise ValueError(f"{label}: generation_status không hỗ trợ: {generation_status}")
         if row["prediction_id"] in prediction_ids:
             raise ValueError(f"prediction_id trùng: {row['prediction_id']}")
         prediction_ids.add(row["prediction_id"])
@@ -542,7 +548,9 @@ def materialize_hard_scores(
     implementation = f"native-python+sacrebleu-{sacrebleu.__version__}"
     for prediction in predictions:
         reference = str(gold_by_id[prediction["benchmark_id"]]["reference_answer"])
-        candidate = str(prediction["parsed_answer"])
+        # Output rỗng là một outcome thực của model và được chấm như chuỗi rỗng,
+        # tuyệt đối không biến None thành literal "None".
+        candidate = str(prediction["parsed_answer"] or "")
         reference_tokens = vietnamese_tokens(reference)
         candidate_tokens = vietnamese_tokens(candidate)
         token_precision, token_recall, token_f1 = token_scores(candidate, reference)
@@ -625,7 +633,11 @@ def materialize_hard_scores(
             "candidate_answer_sha256": sha256_text(candidate),
             "source_output_sha256": prediction["output_text_sha256"],
             "score_payload_sha256": "",
-            "metric_status": "completed",
+            "metric_status": (
+                "completed"
+                if prediction["generation_status"] == "completed"
+                else "completed_empty_generation"
+            ),
         }
         row["score_payload_sha256"] = stable_json_hash(
             {key: value for key, value in row.items() if key != "score_payload_sha256"}
@@ -695,8 +707,11 @@ def validate_hard_scores(scores: Dataset, predictions: Dataset) -> dict:
                 raise AssertionError(f"{label}: {prefix} N/A nhưng có score.")
         if row["yes_no_applicable"] != (row["reference_yes_no_label"] is not None):
             raise AssertionError(f"{label}: yes/no applicability sai.")
-        if row["metric_status"] != "completed":
-            raise AssertionError(f"{label}: metric_status chưa completed.")
+        if row["metric_status"] not in {
+            "completed",
+            "completed_empty_generation",
+        }:
+            raise AssertionError(f"{label}: metric_status không hỗ trợ.")
         if row["bertscore_f1"] is not None or row["bertscore_status"] != "not_run_not_configured":
             raise AssertionError(f"{label}: BERTScore v1 phải ở trạng thái chưa chạy.")
         expected_payload = stable_json_hash(
@@ -727,6 +742,10 @@ def aggregate_summary(scores: Dataset) -> dict[str, dict]:
             "evaluation_view": rows[0]["evaluation_view"],
             "exact_gold_hit_rate": mean(float(row["has_exact_gold"]) for row in rows),
             "strict_format_rate": mean(float(row["strict_format_compliance"]) for row in rows),
+            "empty_generation_rate": mean(
+                float(row["metric_status"] == "completed_empty_generation")
+                for row in rows
+            ),
             "truncated_rate": mean(float(row["generation_truncated"]) for row in rows),
             "normalized_em": mean(float(row["normalized_exact_match"]) for row in rows),
             "token_f1": mean(row["token_f1"] for row in rows),

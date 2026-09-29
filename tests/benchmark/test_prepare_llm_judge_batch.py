@@ -295,6 +295,31 @@ class PrepareBatchTest(unittest.TestCase):
         context_manifests = [row for row in manifests if row["request_type"] == "context"]
         self.assertTrue(all(row["prediction_id"] is None for row in context_manifests))
 
+    def test_empty_generation_is_sent_to_judge_as_empty_candidate(self):
+        prediction_rows = self.predictions.to_list()
+        for row in prediction_rows:
+            row.update(
+                parsed_answer="",
+                parse_status="failed_empty",
+                generation_status="failed_empty_output",
+            )
+        predictions = Dataset.from_list(prediction_rows)
+        args = make_args()
+        validate_sources(self.golden, self.rag, predictions, args)
+        gold, rag, selected, _ = select_scope(
+            self.golden, self.rag, predictions, args
+        )
+        requests, manifests = build_batch_requests(
+            gold, rag, selected, self.prompts, args
+        )
+        answer_manifest = next(
+            row for row in manifests if row["request_type"] == "answer"
+        )
+        custom_id = answer_manifest["custom_id"]
+        request = next(row for row in requests if row["custom_id"] == custom_id)
+        user_message = request["body"]["messages"][1]["content"]
+        self.assertIn('"candidate_answer": ""', user_message)
+
     def test_writes_auditable_artifacts_without_api_call(self):
         args = make_args(test_size=3)
         audit = validate_sources(self.golden, self.rag, self.predictions, args)

@@ -82,6 +82,14 @@ DEFAULT_MAX_NUM_SEQS = 8
 DEFAULT_GPU_MEMORY_UTILIZATION = 0.9
 DEFAULT_SEED = 20_260_905
 
+# Một completion rỗng là kết quả hành vi của model, không phải lỗi hạ tầng.
+# Giữ row này trong warehouse để benchmark có đủ coverage và chấm như một câu
+# không trả lời, thay vì làm mất toàn bộ batch inference đã hoàn thành.
+FAILED_PARSE_TO_GENERATION_STATUS = {
+    "failed_empty": "failed_empty_output",
+    "failed_empty_answer": "failed_empty_answer",
+}
+
 DOMAIN_INTROS = {
     "law": (
         "Bạn là một chuyên gia pháp luật với khả năng phân tích và suy luận dựa "
@@ -418,8 +426,13 @@ def materialize_predictions(
         completion = candidates[0]
         raw = str(getattr(completion, "text", ""))
         reasoning, answer, parse_status = parse_generation(raw, identity.target_format)
-        if parse_status.startswith("failed") or not str(answer or "").strip():
-            raise ValueError(f"{case['benchmark_id']}: output không parse được.")
+        generation_status = FAILED_PARSE_TO_GENERATION_STATUS.get(
+            parse_status, "completed"
+        )
+        if generation_status == "completed" and not str(answer or "").strip():
+            raise ValueError(
+                f"{case['benchmark_id']}: parser trả success nhưng answer rỗng."
+            )
         view_hash = input_view_hash(case, top_k)
         rank = case["exact_gold_rank"]
         has_gold = rank is not None and int(rank) <= top_k
@@ -465,9 +478,9 @@ def materialize_predictions(
                 "context_sufficiency_status": "exact_gold_present" if has_gold else "unknown",
                 "raw_output": raw,
                 "parsed_reasoning": reasoning,
-                "parsed_answer": answer,
+                "parsed_answer": str(answer or ""),
                 "parse_status": parse_status,
-                "generation_status": "completed",
+                "generation_status": generation_status,
                 "input_token_count": len(prompt_token_ids) if prompt_token_ids is not None else int(fallback_count),
                 "output_token_count": len(output_token_ids) if output_token_ids is not None else None,
                 "finish_reason": str(getattr(completion, "finish_reason", "")),
@@ -503,6 +516,7 @@ def validate_predictions(predictions: Dataset, cases: Dataset, identity: ModelId
         raise AssertionError("Prediction/case row count không khớp.")
     seen = set()
     parse_counts = {}
+    generation_counts = {}
     for row, case in zip(predictions, cases):
         if row["benchmark_id"] != case["benchmark_id"]:
             raise AssertionError("Prediction làm đổi case order.")
@@ -523,12 +537,33 @@ def validate_predictions(predictions: Dataset, cases: Dataset, identity: ModelId
         if row["prediction_id"] in seen:
             raise AssertionError("Prediction ID trùng.")
         seen.add(row["prediction_id"])
-        if not row["raw_output"] or not row["parsed_answer"]:
-            raise AssertionError("Prediction output rỗng.")
+        generation_status = row["generation_status"]
+        if generation_status == "completed":
+            if not str(row["parsed_answer"] or "").strip():
+                raise AssertionError("Prediction completed nhưng parsed_answer rỗng.")
+            if str(row["parse_status"]).startswith("failed"):
+                raise AssertionError("Prediction completed nhưng parse_status failed.")
+        elif generation_status in set(FAILED_PARSE_TO_GENERATION_STATUS.values()):
+            expected_status = FAILED_PARSE_TO_GENERATION_STATUS.get(row["parse_status"])
+            if expected_status != generation_status:
+                raise AssertionError("Prediction failure status không khớp parse_status.")
+            if str(row["parsed_answer"] or "").strip():
+                raise AssertionError("Prediction failed nhưng vẫn có parsed_answer.")
+            if row["parse_status"] == "failed_empty" and row["raw_output"]:
+                raise AssertionError("failed_empty phải có raw_output rỗng.")
+            if row["parse_status"] == "failed_empty_answer" and not row["raw_output"]:
+                raise AssertionError("failed_empty_answer phải giữ raw_output gốc.")
+        else:
+            raise AssertionError(f"generation_status không hỗ trợ: {generation_status}")
         if row["output_text_sha256"] != sha256_text(row["raw_output"]):
             raise AssertionError("Prediction output hash sai.")
         parse_counts[row["parse_status"]] = parse_counts.get(row["parse_status"], 0) + 1
-    return {"rows": len(predictions), "parse_status": dict(sorted(parse_counts.items()))}
+        generation_counts[generation_status] = generation_counts.get(generation_status, 0) + 1
+    return {
+        "rows": len(predictions),
+        "parse_status": dict(sorted(parse_counts.items())),
+        "generation_status": dict(sorted(generation_counts.items())),
+    }
 
 
 def load_warehouse(args: argparse.Namespace, token: str):

@@ -402,8 +402,16 @@ def validate_sources(
             raise ValueError(f"{label}: benchmark/model/view trùng.")
         prediction_ids.add(row["prediction_id"])
         pair_keys.add(pair)
-        if row["generation_status"] != "completed" or not str(row["parsed_answer"] or "").strip():
-            raise ValueError(f"{label}: generation/parsed_answer chưa hợp lệ.")
+        generation_status = row["generation_status"]
+        answer = str(row["parsed_answer"] or "").strip()
+        if generation_status == "completed":
+            if not answer or str(row["parse_status"]).startswith("failed"):
+                raise ValueError(f"{label}: completed generation không hợp lệ.")
+        elif generation_status in {"failed_empty_output", "failed_empty_answer"}:
+            if answer or not str(row["parse_status"]).startswith("failed"):
+                raise ValueError(f"{label}: empty-generation contract không hợp lệ.")
+        else:
+            raise ValueError(f"{label}: generation_status không hỗ trợ: {generation_status}")
         if row["gold_dataset_id"] != args.gold_dataset_id or row["gold_revision"] != args.gold_revision:
             raise ValueError(f"{label}: golden provenance sai.")
         if row["rag_benchmark_dataset_id"] != args.rag_benchmark_dataset_id or row["rag_benchmark_revision"] != args.rag_benchmark_revision:
@@ -682,7 +690,7 @@ def build_batch_requests(
             "reference_answer": str(gold_row["reference_answer"]).strip(),
             "golden_evidence": str(gold_row["golden_context"]).strip(),
             "visible_documents": visible_documents(rag_row, top_k),
-            "candidate_answer": str(prediction["parsed_answer"]).strip(),
+            "candidate_answer": str(prediction["parsed_answer"] or "").strip(),
         }
         add_request(
             "answer",

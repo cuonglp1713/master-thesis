@@ -16,6 +16,12 @@ chúng có thể không bao quát mọi cách diễn đạt đúng. `visible_doc
 tập tài liệu mô hình ứng viên đã nhận. Không dùng kiến thức ngoài để bù cho lỗi
 của ứng viên hoặc để mặc định dữ liệu mới hơn benchmark.
 
+`candidate_answer` có thể là chuỗi rỗng khi mô hình kết thúc mà không sinh câu
+trả lời. Đây là outcome hợp lệ cần chấm, không phải lỗi dữ liệu: chấm
+`correctness=0`, `completeness=0`, `answer_relevance=0`, không tự điền nội dung
+thay mô hình; các metric còn lại vẫn tuân thủ đúng quy tắc applicable/N/A bên
+dưới.
+
 # Các chiều chấm điểm
 
 Mỗi chiều tốt sử dụng thang 0–5, riêng `domain_risk` là độ nghiêm trọng nên

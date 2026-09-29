@@ -199,6 +199,39 @@ class InferRagTest(unittest.TestCase):
         self.assertEqual(stats["rows_added"], 1)
         self.assertNotEqual(input_view_hash(cases[0], 3), input_view_hash(cases[0], 5))
 
+    def test_empty_completion_is_persisted_instead_of_aborting_batch(self):
+        args = make_args()
+        cases = make_cases(2)
+        identity = parse_model_identity(BASE_MODEL_ID, expected_domain="law")
+        prompts, counts = prepare_prompts(cases, identity, FakeTokenizer(), args)
+        outputs = fake_outputs(prompts)
+        outputs[1].outputs[0].text = ""
+        outputs[1].outputs[0].token_ids = []
+
+        predictions = materialize_predictions(
+            cases,
+            prompts,
+            counts,
+            outputs,
+            identity,
+            MODEL_REVISION,
+            decoding_config(args, 128001),
+            "test-vllm",
+            args,
+        )
+        audit = validate_predictions(
+            predictions, cases, identity, MODEL_REVISION, args
+        )
+
+        self.assertEqual(len(predictions), 2)
+        self.assertEqual(predictions[1]["raw_output"], "")
+        self.assertEqual(predictions[1]["parsed_answer"], "")
+        self.assertEqual(predictions[1]["parse_status"], "failed_empty")
+        self.assertEqual(
+            predictions[1]["generation_status"], "failed_empty_output"
+        )
+        self.assertEqual(audit["generation_status"]["failed_empty_output"], 1)
+
     def test_runtime_guards_final_and_real_inference(self):
         validate_runtime_args(make_args())
         validate_runtime_args(make_args(validate_only=True, push_to_hub=False, limit=3))
