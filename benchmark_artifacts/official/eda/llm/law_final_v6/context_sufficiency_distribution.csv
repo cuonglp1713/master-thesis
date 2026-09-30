@@ -1,0 +1,9 @@
+evaluation_view,context_sufficiency,count,total,rate,score_policy
+R3,insufficient,71,800,0.08875,diagnostic
+R5,insufficient,40,800,0.05,diagnostic
+R3,partial,78,800,0.0975,diagnostic
+R5,partial,71,800,0.08875,diagnostic
+R3,sufficient,650,800,0.8125,diagnostic
+R5,sufficient,685,800,0.85625,diagnostic
+R3,uncertain,1,800,0.00125,diagnostic
+R5,uncertain,4,800,0.005,diagnostic

@@ -1,0 +1,55 @@
+scenario_id,scenario_short,scenario_label,checkpoint_role,evaluation_view_left,evaluation_view_right,metric,metric_label,paired_n,benefit_aligned_delta_mean,ci95_low,ci95_high,positive_favors,score_policy,bootstrap_replicates
+B0-BASE,B0,Base,base-model,R5,R3,correctness,Correctness,800,-0.0375,-0.19125,0.11506249999999967,R5,diagnostic,2000
+B0-BASE,B0,Base,base-model,R5,R3,completeness,Completeness,800,-0.08125,-0.22503125000000002,0.06878124999999984,R5,diagnostic,2000
+B0-BASE,B0,Base,base-model,R5,R3,answer_relevance,Answer relevance,800,-0.1275,-0.28003125,0.02628124999999983,R5,diagnostic,2000
+B0-BASE,B0,Base,base-model,R5,R3,faithfulness,Faithfulness,411,-0.26763990267639903,-0.43795620437956206,-0.09002433090024331,R5,diagnostic,2000
+B0-BASE,B0,Base,base-model,R5,R3,noise_resistance,Noise resistance,411,-0.36253041362530414,-0.537712895377129,-0.1922141119221411,R5,diagnostic,2000
+B0-BASE,B0,Base,base-model,R5,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.0325,-0.1913125,0.1175,R5,diagnostic,2000
+L0-QG,L0,Q+G legacy,legacy-final,R5,R3,correctness,Correctness,800,0.005,-0.05,0.05875,R5,diagnostic,2000
+L0-QG,L0,Q+G legacy,legacy-final,R5,R3,completeness,Completeness,800,-0.01875,-0.06625,0.03125,R5,diagnostic,2000
+L0-QG,L0,Q+G legacy,legacy-final,R5,R3,answer_relevance,Answer relevance,800,-0.0075,-0.051281249999999994,0.03625,R5,diagnostic,2000
+L0-QG,L0,Q+G legacy,legacy-final,R5,R3,faithfulness,Faithfulness,800,0.0175,-0.0375,0.07875,R5,diagnostic,2000
+L0-QG,L0,Q+G legacy,legacy-final,R5,R3,noise_resistance,Noise resistance,800,0.03,-0.020031249999999997,0.07875,R5,diagnostic,2000
+L0-QG,L0,Q+G legacy,legacy-final,R5,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,0.0425,-0.02,0.1025,R5,diagnostic,2000
+S1-P100-3DOCS,S1,P100-3D,last-full-epoch,R5,R3,correctness,Correctness,800,-0.0175,-0.08253125,0.05,R5,diagnostic,2000
+S1-P100-3DOCS,S1,P100-3D,last-full-epoch,R5,R3,completeness,Completeness,800,-0.0175,-0.075,0.03628124999999983,R5,diagnostic,2000
+S1-P100-3DOCS,S1,P100-3D,last-full-epoch,R5,R3,answer_relevance,Answer relevance,800,0.03375,-0.01875,0.085,R5,diagnostic,2000
+S1-P100-3DOCS,S1,P100-3D,last-full-epoch,R5,R3,faithfulness,Faithfulness,800,-0.00625,-0.07625,0.06503124999999983,R5,diagnostic,2000
+S1-P100-3DOCS,S1,P100-3D,last-full-epoch,R5,R3,noise_resistance,Noise resistance,800,0.005,-0.05625,0.06375,R5,diagnostic,2000
+S1-P100-3DOCS,S1,P100-3D,last-full-epoch,R5,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,0.00375,-0.0725,0.0775,R5,diagnostic,2000
+S2-PMIX-P80-3DOCS,S2,P80-3D,last-full-epoch,R5,R3,correctness,Correctness,800,-0.035,-0.1025,0.03375,R5,diagnostic,2000
+S2-PMIX-P80-3DOCS,S2,P80-3D,last-full-epoch,R5,R3,completeness,Completeness,800,-0.02125,-0.07875,0.03753124999999983,R5,diagnostic,2000
+S2-PMIX-P80-3DOCS,S2,P80-3D,last-full-epoch,R5,R3,answer_relevance,Answer relevance,800,0.01375,-0.04125,0.075,R5,diagnostic,2000
+S2-PMIX-P80-3DOCS,S2,P80-3D,last-full-epoch,R5,R3,faithfulness,Faithfulness,800,-0.015,-0.09128125,0.05628124999999983,R5,diagnostic,2000
+S2-PMIX-P80-3DOCS,S2,P80-3D,last-full-epoch,R5,R3,noise_resistance,Noise resistance,800,0.00375,-0.06253125,0.0725,R5,diagnostic,2000
+S2-PMIX-P80-3DOCS,S2,P80-3D,last-full-epoch,R5,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,0.0025,-0.07503125,0.07625,R5,diagnostic,2000
+S3-PMIX-P60-3DOCS,S3,P60-3D,last-full-epoch,R5,R3,correctness,Correctness,800,-0.04,-0.10875,0.0275,R5,diagnostic,2000
+S3-PMIX-P60-3DOCS,S3,P60-3D,last-full-epoch,R5,R3,completeness,Completeness,800,-0.02875,-0.08125,0.025,R5,diagnostic,2000
+S3-PMIX-P60-3DOCS,S3,P60-3D,last-full-epoch,R5,R3,answer_relevance,Answer relevance,800,-0.0075,-0.0625,0.04625,R5,diagnostic,2000
+S3-PMIX-P60-3DOCS,S3,P60-3D,last-full-epoch,R5,R3,faithfulness,Faithfulness,800,-0.06125,-0.13625,0.0125,R5,diagnostic,2000
+S3-PMIX-P60-3DOCS,S3,P60-3D,last-full-epoch,R5,R3,noise_resistance,Noise resistance,800,-0.035,-0.095,0.025,R5,diagnostic,2000
+S3-PMIX-P60-3DOCS,S3,P60-3D,last-full-epoch,R5,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.025,-0.09625,0.0475,R5,diagnostic,2000
+S4-PMIX-P40-3DOCS,S4,P40-3D,last-full-epoch,R5,R3,correctness,Correctness,800,-0.02375,-0.09625,0.04378124999999983,R5,diagnostic,2000
+S4-PMIX-P40-3DOCS,S4,P40-3D,last-full-epoch,R5,R3,completeness,Completeness,800,-0.00625,-0.06625,0.055,R5,diagnostic,2000
+S4-PMIX-P40-3DOCS,S4,P40-3D,last-full-epoch,R5,R3,answer_relevance,Answer relevance,800,0.01125,-0.05125,0.07125,R5,diagnostic,2000
+S4-PMIX-P40-3DOCS,S4,P40-3D,last-full-epoch,R5,R3,faithfulness,Faithfulness,798,-0.03884711779448621,-0.11403508771929824,0.03887844611528805,R5,diagnostic,2000
+S4-PMIX-P40-3DOCS,S4,P40-3D,last-full-epoch,R5,R3,noise_resistance,Noise resistance,798,-0.0037593984962406013,-0.07644110275689223,0.06390977443609022,R5,diagnostic,2000
+S4-PMIX-P40-3DOCS,S4,P40-3D,last-full-epoch,R5,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.00875,-0.08625,0.065,R5,diagnostic,2000
+S5-P100-5DOCS,S5,P100-5D,last-full-epoch,R5,R3,correctness,Correctness,800,0.03,-0.0275,0.09,R5,diagnostic,2000
+S5-P100-5DOCS,S5,P100-5D,last-full-epoch,R5,R3,completeness,Completeness,800,0.02375,-0.027531249999999997,0.07503124999999983,R5,diagnostic,2000
+S5-P100-5DOCS,S5,P100-5D,last-full-epoch,R5,R3,answer_relevance,Answer relevance,800,0.04375,-0.0025,0.08875,R5,diagnostic,2000
+S5-P100-5DOCS,S5,P100-5D,last-full-epoch,R5,R3,faithfulness,Faithfulness,800,-0.00625,-0.0725,0.06,R5,diagnostic,2000
+S5-P100-5DOCS,S5,P100-5D,last-full-epoch,R5,R3,noise_resistance,Noise resistance,800,0.02375,-0.03125,0.07625,R5,diagnostic,2000
+S5-P100-5DOCS,S5,P100-5D,last-full-epoch,R5,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,0.01625,-0.05375,0.0825,R5,diagnostic,2000
+S6-PMIX-P80-5DOCS,S6,P80-5D,last-full-epoch,R5,R3,correctness,Correctness,800,-0.0325,-0.09628125,0.03125,R5,diagnostic,2000
+S6-PMIX-P80-5DOCS,S6,P80-5D,last-full-epoch,R5,R3,completeness,Completeness,800,-0.04125,-0.09625,0.0125,R5,diagnostic,2000
+S6-PMIX-P80-5DOCS,S6,P80-5D,last-full-epoch,R5,R3,answer_relevance,Answer relevance,800,-0.02125,-0.07375,0.03375,R5,diagnostic,2000
+S6-PMIX-P80-5DOCS,S6,P80-5D,last-full-epoch,R5,R3,faithfulness,Faithfulness,796,-0.04020100502512563,-0.10932788944723618,0.02386934673366834,R5,diagnostic,2000
+S6-PMIX-P80-5DOCS,S6,P80-5D,last-full-epoch,R5,R3,noise_resistance,Noise resistance,796,-0.017587939698492462,-0.07792085427135678,0.04396984924623116,R5,diagnostic,2000
+S6-PMIX-P80-5DOCS,S6,P80-5D,last-full-epoch,R5,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.015,-0.0875,0.05628124999999983,R5,diagnostic,2000
+S7-PMIX-P80-5DOCS-A,S7,P80-5D-A,last-full-epoch,R5,R3,correctness,Correctness,800,0.0175,-0.04125,0.0775,R5,diagnostic,2000
+S7-PMIX-P80-5DOCS-A,S7,P80-5D-A,last-full-epoch,R5,R3,completeness,Completeness,800,0.01375,-0.04125,0.06625,R5,diagnostic,2000
+S7-PMIX-P80-5DOCS-A,S7,P80-5D-A,last-full-epoch,R5,R3,answer_relevance,Answer relevance,800,0.025,-0.025,0.0725,R5,diagnostic,2000
+S7-PMIX-P80-5DOCS-A,S7,P80-5D-A,last-full-epoch,R5,R3,faithfulness,Faithfulness,799,-0.01376720901126408,-0.07884856070087609,0.05006257822277847,R5,diagnostic,2000
+S7-PMIX-P80-5DOCS-A,S7,P80-5D-A,last-full-epoch,R5,R3,noise_resistance,Noise resistance,799,0.008760951188986232,-0.05131414267834793,0.06758448060075094,R5,diagnostic,2000
+S7-PMIX-P80-5DOCS-A,S7,P80-5D-A,last-full-epoch,R5,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.01,-0.075,0.06125,R5,diagnostic,2000

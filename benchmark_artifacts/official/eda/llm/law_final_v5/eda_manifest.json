@@ -1,0 +1,62 @@
+{
+  "artifacts": [
+    "01_metric_facets_by_model.pdf",
+    "01_metric_facets_by_model.png",
+    "02_metric_heatmaps.pdf",
+    "02_metric_heatmaps.png",
+    "03_p_sweep_3docs.pdf",
+    "03_p_sweep_3docs.png",
+    "04_context_sufficiency_distribution.pdf",
+    "04_context_sufficiency_distribution.png",
+    "05_score_coverage.pdf",
+    "05_score_coverage.png",
+    "06_cot_vs_answer_only_paired_delta.pdf",
+    "06_cot_vs_answer_only_paired_delta.png",
+    "07_train_document_count_paired_delta.pdf",
+    "07_train_document_count_paired_delta.png",
+    "08_test_document_topk_robustness_raft_style.pdf",
+    "08_test_document_topk_robustness_raft_style.png",
+    "09_p_sweep_by_context_sufficiency.pdf",
+    "09_p_sweep_by_context_sufficiency.png",
+    "context_stratified_p_sweep.csv",
+    "context_sufficiency_distribution.csv",
+    "model_metric_summary.csv",
+    "paired_ablation_summary.csv",
+    "score_coverage.csv",
+    "eda_manifest.json",
+    "README.md"
+  ],
+  "audit": {
+    "answer_rows": 25600,
+    "context_rows": 1600,
+    "failed_rows": 245,
+    "mode": "full",
+    "models": 16,
+    "returned_models": [
+      "gpt-4o-mini-2024-07-18"
+    ],
+    "views": [
+      "R3",
+      "R5"
+    ]
+  },
+  "bootstrap_replicates": 2000,
+  "created_at_utc": "2026-09-30T12:19:23.886927+00:00",
+  "eda_version": "vi_raft_llm_judge_eda_v5",
+  "eligible_for_official_benchmark": true,
+  "mode": "full",
+  "score_policy": "diagnostic",
+  "source": {
+    "answer_results_sha256": "bc694e5b0b74284c87a484b433fe6672c989613fcb1b5c143491fcea8f8442dd",
+    "context_results_sha256": "01577bb1daa38b830b91c423ba8ffe69fa686729ee31fc257ac284e9adf6967a",
+    "ingest_report_sha256": "10e1f57c6ab43cc90f2c57d37fe84a4a7f1f03e20b9d8e6993280c5bbea8375d",
+    "model_summary_sha256": "5891d664929b2e965c43520824921ec2c4a41175a7c7ca639533776b6c9c0948",
+    "openai_batch_id": "batch_merged9ca5fa11beea2b998aa181ae",
+    "parsed_dir": "/home/cuonglp-ubuntu/workspace/thesis/benchmark_artifacts/official/llm_judge/law_final/parsed_official_v1",
+    "parser_version": "vi_raft_llm_judge_ingest_v4",
+    "returned_models": [
+      "gpt-4o-mini-2024-07-18"
+    ]
+  },
+  "warning": null
+}

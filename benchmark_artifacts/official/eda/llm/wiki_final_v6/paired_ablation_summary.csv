@@ -1,0 +1,73 @@
+comparison_id,comparison_label,left_scenario,right_scenario,checkpoint_role,evaluation_view,metric,metric_label,paired_n,benefit_aligned_delta_mean,ci95_low,ci95_high,positive_favors,score_policy,bootstrap_replicates
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R3,correctness,Correctness,800,-0.0525,-0.12875,0.02,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R3,completeness,Completeness,800,-0.05125,-0.11378125,0.01,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R3,answer_relevance,Answer relevance,800,-0.0725,-0.13,-0.015,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R3,faithfulness,Faithfulness,797,0.015056461731493099,-0.05900250941028858,0.09284818067754078,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R3,noise_resistance,Noise resistance,797,-0.0037641154328732747,-0.06778544542032623,0.060225846925972396,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.04875,-0.12625,0.02878124999999983,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R5,correctness,Correctness,800,-0.0025,-0.08625,0.07875,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R5,completeness,Completeness,800,-0.025,-0.08875,0.0375,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R5,answer_relevance,Answer relevance,800,-0.0525,-0.11628125,0.01125,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R5,faithfulness,Faithfulness,798,-0.008771929824561403,-0.08897243107769423,0.07647243107769407,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R5,noise_resistance,Noise resistance,798,-0.03258145363408521,-0.09902882205513784,0.03383458646616541,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,last-full-epoch,R5,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.01875,-0.10125,0.06875,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R3,correctness,Correctness,800,-0.045,-0.11875,0.02625,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R3,completeness,Completeness,800,-0.0575,-0.11875,0.00875,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R3,answer_relevance,Answer relevance,800,-0.06,-0.1175,-0.0012187500000001707,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R3,faithfulness,Faithfulness,797,0.010037641154328732,-0.06649937264742785,0.08657465495608532,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R3,noise_resistance,Noise resistance,797,-0.006273525721455458,-0.06649937264742785,0.05520702634880803,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.0425,-0.1175,0.0325,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R5,correctness,Correctness,800,0.00375,-0.075,0.08003124999999983,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R5,completeness,Completeness,800,-0.02875,-0.0925,0.03128124999999983,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R5,answer_relevance,Answer relevance,800,-0.04,-0.09375,0.01625,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R5,faithfulness,Faithfulness,799,-0.017521902377972465,-0.10641426783479349,0.06636420525657055,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R5,noise_resistance,Noise resistance,799,-0.02002503128911139,-0.08886107634543179,0.04881101376720901,S6-PMIX-P80-5DOCS,diagnostic,2000
+cot_vs_answer_only,CoT+A − Answer-only,S6-PMIX-P80-5DOCS,S7-PMIX-P80-5DOCS-A,best-eval-loss,R5,domain_risk,Domain risk (thấp hơn tốt hơn),800,0.01,-0.07625,0.0925,S6-PMIX-P80-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R3,correctness,Correctness,800,0.0,-0.05628125,0.05875,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R3,completeness,Completeness,800,0.0075,-0.04375,0.0575,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R3,answer_relevance,Answer relevance,800,0.0175,-0.023781249999999997,0.06125,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R3,faithfulness,Faithfulness,799,-0.025031289111389236,-0.08388610763454318,0.03629536921151439,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R3,noise_resistance,Noise resistance,799,-0.03379224030037547,-0.08260325406758448,0.010012515644555695,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.0325,-0.08875,0.02625,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R5,correctness,Correctness,800,-0.0525,-0.11628125,0.01875,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R5,completeness,Completeness,800,-0.06625,-0.12378125,-0.0075,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R5,answer_relevance,Answer relevance,800,-0.025,-0.07753125,0.0275,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R5,faithfulness,Faithfulness,797,-0.03889585947302384,-0.10664993726474278,0.03136762860727729,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R5,noise_resistance,Noise resistance,797,-0.037641154328732745,-0.09535759096612297,0.02258469259723965,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,last-full-epoch,R5,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.05875,-0.1275,0.01125,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R3,correctness,Correctness,800,-0.02125,-0.08375,0.03875,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R3,completeness,Completeness,800,-0.00125,-0.05625,0.05125,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R3,answer_relevance,Answer relevance,800,-0.0425,-0.0925,0.0075,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R3,faithfulness,Faithfulness,797,-0.04015056461731493,-0.10414052697616061,0.023870765370137846,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R3,noise_resistance,Noise resistance,797,-0.056461731493099125,-0.10790464240903387,-0.0037641154328732747,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.0425,-0.10625,0.0225,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R5,correctness,Correctness,800,-0.05625,-0.125,0.0075,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R5,completeness,Completeness,800,-0.055,-0.11253125,0.00375,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R5,answer_relevance,Answer relevance,800,-0.02375,-0.08,0.03125,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R5,faithfulness,Faithfulness,797,-0.04642409033877039,-0.11668757841907151,0.026348808030112924,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R5,noise_resistance,Noise resistance,797,-0.02383939774153074,-0.08030112923462986,0.033877038895859475,S5-P100-5DOCS,diagnostic,2000
+p100_5docs_vs_3docs,5D − 3D tại P100,S5-P100-5DOCS,S1-P100-3DOCS,best-eval-loss,R5,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.0675,-0.135,0.0,S5-P100-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R3,correctness,Correctness,800,-0.05,-0.1175,0.0175,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R3,completeness,Completeness,800,-0.04625,-0.105,0.007531249999999829,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R3,answer_relevance,Answer relevance,800,-0.03875,-0.0875,0.01125,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R3,faithfulness,Faithfulness,797,-0.028858218318695106,-0.09661229611041405,0.03262233375156838,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R3,noise_resistance,Noise resistance,797,-0.018820577164366373,-0.07026348808030113,0.03136762860727729,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.07125,-0.13878125000000002,-0.005,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R5,correctness,Correctness,800,-0.00125,-0.07125,0.06875,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R5,completeness,Completeness,800,0.00125,-0.061281249999999995,0.0625,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R5,answer_relevance,Answer relevance,800,0.01375,-0.045,0.07128124999999982,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R5,faithfulness,Faithfulness,799,0.01877346683354193,-0.05760325406758448,0.08886107634543179,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R5,noise_resistance,Noise resistance,799,0.028785982478097622,-0.03128911138923655,0.09136420525657071,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,last-full-epoch,R5,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.02125,-0.095,0.05503124999999983,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R3,correctness,Correctness,800,-0.055,-0.12125,0.01625,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R3,completeness,Completeness,800,-0.05375,-0.10753125,0.0012812499999998294,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R3,answer_relevance,Answer relevance,800,-0.03625,-0.08875,0.0175,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R3,faithfulness,Faithfulness,797,-0.028858218318695106,-0.09410288582183186,0.037672521957339854,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R3,noise_resistance,Noise resistance,797,-0.012547051442910916,-0.06148055207026349,0.03889585947302384,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R3,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.06375,-0.13253125000000002,0.00125,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R5,correctness,Correctness,800,-0.01,-0.07753125,0.06128124999999983,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R5,completeness,Completeness,800,-0.02125,-0.08125,0.0375,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R5,answer_relevance,Answer relevance,800,0.0025,-0.05753125,0.06125,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R5,faithfulness,Faithfulness,799,-0.025031289111389236,-0.09762202753441802,0.04633917396745916,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R5,noise_resistance,Noise resistance,799,0.0,-0.06135794743429286,0.06260951188986216,S6-PMIX-P80-5DOCS,diagnostic,2000
+p80_5docs_vs_3docs,5D − 3D tại P80,S6-PMIX-P80-5DOCS,S2-PMIX-P80-3DOCS,best-eval-loss,R5,domain_risk,Domain risk (thấp hơn tốt hơn),800,-0.005,-0.07875,0.075,S6-PMIX-P80-5DOCS,diagnostic,2000
