@@ -193,7 +193,7 @@ Nếu không có error file, bỏ toàn bộ `--batch-error-jsonl ...`. Merger k
 thuộc thứ tự file; nó join bằng `custom_id`, kiểm tra membership và sắp lại theo
 canonical `request_index`.
 
-## 7. Parse, repair và push judge scores
+## 7. Parse, áp dụng failure penalty và push judge scores
 
 ### 7.1. Parse thử, chưa push
 
@@ -218,30 +218,33 @@ sed -n '1,240p' benchmark_artifacts/official/llm_judge/law_final/parsed_v1/resul
 python -m json.tool benchmark_artifacts/official/llm_judge/law_final/parsed_v1/ingest_report.json
 ```
 
-### 7.2. Repair nếu có failure
+### 7.2. Failure penalty, không gọi repair Batch
 
-Nếu `failed_judge_rows > 0`, upload
-`parsed_v1/repair_requests.jsonl` thành Batch mới. Sau khi tải repair output,
-chạy merger lại bằng:
+Không retry các response judge lỗi. Parser giữ nguyên raw output và metadata
+lỗi, sau đó áp dụng policy khóa `zero_quality_max_risk_v1`:
 
-- các successful output gốc;
-- repair output mới;
-- không đưa error file cũ vào lần merge cuối.
+- `correctness`, `completeness`, `answer_relevance`, `faithfulness` và
+  `noise_resistance` = `0`;
+- `domain_risk` = `5`, vì đây là metric đảo chiều, thấp hơn mới tốt hơn;
+- `context_sufficiency_score` = `0` và label `uncertain`;
+- failed row vẫn có `judge_status=failed`, `judge_error_code` và
+  `failure_penalty_applied=true` để audit.
 
-Merger hỗ trợ một repair Batch chứa IDs thuộc nhiều shard gốc. Parse lại vào
-folder mới cho tới khi `failed_judge_rows = 0` và
-`eligible_for_official_benchmark = true`.
+`repair_requests.jsonl` được giữ như artifact tương thích nhưng rỗng. Full run
+được phép push khi mọi failed row đều đã nhận penalty; tuyệt đối không xóa row
+khỏi merged JSONL hoặc score dataset.
 
 ### 7.3. Push official split
 
-Chạy lại parser trên merged output sạch, thêm `--push-to-hub`:
+Chạy lại parser trực tiếp trên merged output, thêm `--push-to-hub`. Dùng output
+directory mới nếu lần parse trước đã tạo `parsed_v1`:
 
 ```bash
 HF_TOKEN=... uv run --frozen python src/benchmark/score_llm_metrics.py \
   --mode full \
   --run-dir benchmark_artifacts/official/llm_judge/law_final \
   --submitted-jsonl benchmark_artifacts/official/llm_judge/law_final/openai_batch_requests_all_canonical_do_not_upload.jsonl \
-  --batch-output-jsonl benchmark_artifacts/official/llm_judge/law_final/merged_clean/<MERGED_BATCH_ID>_output.jsonl \
+  --batch-output-jsonl benchmark_artifacts/official/llm_judge/law_final/merged_v1/<MERGED_BATCH_ID>_output.jsonl \
   --batch-id <MERGED_BATCH_ID> \
   --output-dir benchmark_artifacts/official/llm_judge/law_final/parsed_official \
   --push-to-hub
@@ -251,17 +254,45 @@ Mỗi successful push thay toàn bộ split tương ứng trong config `judge`.
 
 ## 8. Sinh EDA LLM chính thức
 
-Chỉ dùng strict policy cho figure luận văn:
+Official headline dùng `diagnostic`, vì trong parser v4 đây là effective score
+đã bao gồm failure penalty. `strict` chỉ giữ để audit các response hợp lệ nguyên
+bản và không được dùng làm headline score:
 
 ```bash
 uv run --frozen python src/benchmark/eda_llm_metrics.py \
   --parsed-dir benchmark_artifacts/official/llm_judge/law_final/parsed_official \
-  --score-policy strict --formats png,pdf --dpi 300 \
+  --score-policy diagnostic --formats png,pdf --dpi 300 \
   --output-dir benchmark_artifacts/official/eda/llm/law_final
 ```
 
-EDA từ full eligible run không có watermark test. `diagnostic` chỉ chạy thêm
-khi cần điều tra parser/coverage, không dùng làm headline score.
+EDA từ full eligible run không có watermark test và luôn công bố số row bị
+penalty cùng failure policy trong manifest/README.
+
+EDA v6 bổ sung sáu artifact ablation/headline, không gộp các metric thành một điểm tổng
+hợp tự đặt:
+
+| Artifact | Câu hỏi thực nghiệm |
+|---|---|
+| `06_cot_vs_answer_only_paired_delta` | S6 CoT+A hơn/kém S7 Answer-only bao nhiêu trên đúng cùng benchmark IDs; CI 95% từ paired bootstrap |
+| `07_train_document_count_paired_delta` | Train 5 documents so với 3 documents tại cùng P100/P80; main comparison dùng last full epoch |
+| `08_test_document_topk_robustness_raft_style` | B0/S2/S6/S7 thay đổi thế nào từ R3 sang R5; cách trình bày tương ứng RAFT Figure 6 |
+| `09_p_sweep_by_context_sufficiency` | P40/P60/P80/P100 có tác động khác nhau khi context được judge là insufficient, partial hay sufficient hay không |
+| `10_finetuning_gain_vs_base_paired_delta` | Từng cấu hình chính cải thiện bao nhiêu so với B0 trên đúng cùng benchmark IDs |
+| `11_r5_vs_r3_paired_delta` | Tăng context lúc infer từ R3 lên R5 tốt hơn hay kém hơn trên đúng cùng model/câu hỏi |
+
+Bốn bảng `paired_ablation_summary.csv`, `context_stratified_p_sweep.csv`,
+`finetuning_vs_base_summary.csv` và `r5_vs_r3_summary.csv` là nguồn số liệu để viết report. Paired delta
+đã căn chiều nên số dương luôn ủng hộ biến thể ghi bên trái, kể cả
+`domain_risk` (metric gốc thấp hơn tốt hơn). Nhóm context nhỏ phải đọc cùng
+`n` và CI; không kết luận chỉ từ một điểm mean.
+
+Thiết kế này bám ba phân tích của paper RAFT: CoT ablation (Table 2), P-sweep
+(Figure 5), và robustness theo số test documents (Figure 6). Tuy nhiên benchmark
+hiện chỉ có R3/R5, vì vậy Figure 08 là kiểm tra hai mốc Top-k chứ không được mô
+tả như sweep R1–R10 đầy đủ của paper.
+
+Năm figure-level case được khóa để viết chương kết quả nằm tại
+`docs/README_5_HINH_BENCHMARK_CHO_REPORT.md`.
 
 ## 9. Checklist đóng mỗi split
 
@@ -269,8 +300,9 @@ khi cần điều tra parser/coverage, không dùng làm headline score.
 - đủ 16 model × R3/R5 × benchmark IDs;
 - hard split đã replace và post-push audit PASS;
 - judge đúng `gpt-4o-mini-2024-07-18`;
-- `failed_judge_rows = 0`;
+- `penalized_failure_rows = failed_judge_rows`;
+- `failure_score_policy = zero_quality_max_risk_v1`;
 - judge split đã replace và post-push audit PASS;
-- EDA strict có manifest, PNG/PDF và source revision;
+- EDA diagnostic/effective có manifest, PNG/PDF và source revision;
 - LLM judge official chỉ chạy final; calibration LLM được bỏ qua;
 - final không dùng để sửa prompt/rubric/parser sau khi mở.

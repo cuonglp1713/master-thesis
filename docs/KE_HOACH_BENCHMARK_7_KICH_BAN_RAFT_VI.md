@@ -124,11 +124,12 @@ Một split chỉ được push `judge` khi:
 - dùng đúng `gpt-4o-mini-2024-07-18`, không model override;
 - đủ toàn bộ request và custom IDs;
 - parser/schema audit PASS;
-- `failed_judge_rows = 0`; request lỗi phải repair rồi ingest lại;
-- chart chính dùng `score-policy=strict`.
+- mọi failed judge row đã nhận policy khóa `zero_quality_max_risk_v1`;
+- `penalized_failure_rows = failed_judge_rows` và không được xóa row lỗi;
+- chart chính dùng `score-policy=diagnostic`, tức effective score đã gồm penalty.
 
-Diagnostic salvage chỉ dùng debug parser/selection bias, không phải score
-chính thức.
+`strict` chỉ dùng audit response hợp lệ nguyên bản. Không retry repair Batch
+trong official protocol hiện tại.
 
 ## 6. Trình tự thực thi
 
@@ -139,8 +140,8 @@ chính thức.
 4. Chuẩn bị OpenAI Batch JSONL full-model bằng exact prediction revision.
 5. Upload từng shard; tải output/error bằng Batch ID thật.
 6. Merge shard theo `custom_id` và `request_index`.
-7. Ingest strict; nếu có failure, chạy repair đến khi bằng 0.
-8. Push config `judge`, sinh EDA strict.
+7. Ingest, giữ failure provenance và áp dụng penalty cố định cho row lỗi.
+8. Push config `judge`, sinh EDA diagnostic/effective cùng paired ablation.
 9. Chỉ sau khi calibration ổn định mới dùng final để viết kết luận chính.
 
 Lệnh chi tiết và expected row counts nằm trong
@@ -167,8 +168,10 @@ paired theo cùng benchmark IDs; không kết luận chỉ từ chênh lệch me
 | Training L0/S1–S7 × 3 domain | `DONE` |
 | Full model registry 48 exact revisions | `DONE` |
 | RAG benchmark v2 R3/R5 | `FROZEN` |
-| Full prediction matrix | `TODO — fill + audit` |
-| Hard scores full matrix | `TODO — rerun from scratch` |
-| LLM judge mini full matrix | `TODO — rerun from scratch` |
-| Official EDA/calibration analysis | `TODO` |
-| Final test report | `SEALED UNTIL CALIBRATION FREEZE` |
+| Full prediction matrix | `DONE — 96.000 rows, coverage audit PASS` |
+| Hard scores full matrix | `DONE` |
+| LLM judge mini final | `LAW/WIKI DONE; MEDICAL pending user supplement` |
+| Official EDA v6 + paired ablation | `LAW/WIKI DONE; MEDICAL pending user supplement` |
+| Năm qualitative cases cho report | `FROZEN — xem PHAN_TICH_5_CASE_LLM_JUDGE_CHO_REPORT.md` |
+| Năm figure-level cases cho report | `FROZEN — xem README_5_HINH_BENCHMARK_CHO_REPORT.md` |
+| Final thesis report | `NEXT PHASE` |
