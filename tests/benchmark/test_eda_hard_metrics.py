@@ -111,8 +111,33 @@ class HardMetricEdaTest(unittest.TestCase):
         base = next(row for row in summary if row["scenario_id"] == "B0-BASE")
         self.assertAlmostEqual(base["token_f1"], 0.3)
         self.assertAlmostEqual(base["completion_rate"], 0.5)
+        self.assertAlmostEqual(base["generation_success_rate"], 1.0)
         self.assertEqual(base["numeric_f1_n"], 1)
         self.assertEqual(base["numeric_applicable_n"], 1)
+
+    def test_empty_generation_status_is_valid_and_reduces_success_rate(self):
+        rows = make_scores().to_list()
+        rows[0].update(
+            metric_status="completed_empty_generation",
+            parse_status="failed_empty",
+            parse_success=False,
+            strict_format_compliance=False,
+            candidate_token_count=0,
+            answer_length_ratio=0.0,
+        )
+        scores = Dataset.from_list(rows)
+        audit = validate_scores(scores, self.args)
+        base = next(
+            row
+            for row in aggregate_scores(scores)
+            if row["scenario_id"] == "B0-BASE"
+        )
+
+        self.assertEqual(
+            audit["metric_status_counts"],
+            {"completed": 7, "completed_empty_generation": 1},
+        )
+        self.assertAlmostEqual(base["generation_success_rate"], 0.5)
 
     def test_primary_uses_baselines_and_requested_checkpoint(self):
         primary = select_primary(aggregate_scores(make_scores()), "last-full-epoch", "R3")

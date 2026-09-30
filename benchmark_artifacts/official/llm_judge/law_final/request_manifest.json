@@ -1,0 +1,205 @@
+{
+  "artifacts": {
+    "batch_shard_manifest": "batch_shard_manifest.json",
+    "preflight_report": "preflight_report.json",
+    "prompt_preview": "prompt_preview.md",
+    "request_jsonl": "openai_batch_requests_all_canonical_do_not_upload.jsonl",
+    "request_jsonl_bytes": 685497152,
+    "request_jsonl_sha256": "2381dbf9db76bd5ab4d8b50adbda6b838aa920529c1d1caa0c38c6908a92130b",
+    "request_manifest_parquet": "request_manifest.parquet",
+    "request_manifest_rows_sha256": "af4a547032a386443e178e5f7bb1335c1b32d109095bf45dc3f50b4baeeba521",
+    "upload_jsonl_files": [
+      "openai_batch_requests_shard_001_of_012.jsonl",
+      "openai_batch_requests_shard_002_of_012.jsonl",
+      "openai_batch_requests_shard_003_of_012.jsonl",
+      "openai_batch_requests_shard_004_of_012.jsonl",
+      "openai_batch_requests_shard_005_of_012.jsonl",
+      "openai_batch_requests_shard_006_of_012.jsonl",
+      "openai_batch_requests_shard_007_of_012.jsonl",
+      "openai_batch_requests_shard_008_of_012.jsonl",
+      "openai_batch_requests_shard_009_of_012.jsonl",
+      "openai_batch_requests_shard_010_of_012.jsonl",
+      "openai_batch_requests_shard_011_of_012.jsonl",
+      "openai_batch_requests_shard_012_of_012.jsonl"
+    ]
+  },
+  "batch_protocol_version": "vi_raft_openai_batch_judge_v2",
+  "cohort": {
+    "benchmark_rows": 800,
+    "membership_sha256": "78fd324d71a58e456b5b2913f93f9c3203c9dfc371bfd79e28f292ef497cb474",
+    "retrieval_strata": {
+      "exact_gold_hit_r3": 615,
+      "exact_gold_hit_r5_only": 31,
+      "exact_gold_miss_r5": 154
+    },
+    "version": null
+  },
+  "created_at_utc": "2026-09-30T05:01:55.677910+00:00",
+  "mode": "full",
+  "openai_batch_contract": {
+    "api_called_by_builder": false,
+    "completion_window": "24h",
+    "endpoint": "/v1/chat/completions",
+    "max_completion_tokens": 1200,
+    "model": "gpt-4o-mini-2024-07-18",
+    "store": false,
+    "temperature": 0,
+    "transport": "manual_platform_upload_download"
+  },
+  "preflight": {
+    "api_key_like_strings": 0,
+    "canonical_jsonl_uploadable": false,
+    "endpoints": [
+      "/v1/chat/completions"
+    ],
+    "estimated_jsonl_bytes": 685497152,
+    "judge_models": [
+      "gpt-4o-mini-2024-07-18"
+    ],
+    "largest_planned_shard_bytes": 57128180,
+    "max_batch_bytes": 200000000,
+    "max_batch_requests": 50000,
+    "model_identity_leaks": 0,
+    "num_shards": 12,
+    "planned_shard_jsonl_bytes": [
+      57127999,
+      57128034,
+      57118306,
+      57127818,
+      57128002,
+      57128103,
+      57118139,
+      57128104,
+      57118335,
+      57128180,
+      57127999,
+      57118133
+    ],
+    "planned_shard_request_counts": [
+      2267,
+      2267,
+      2266,
+      2267,
+      2267,
+      2267,
+      2266,
+      2267,
+      2266,
+      2267,
+      2267,
+      2266
+    ],
+    "planned_upload_shards": 12,
+    "request_rows": 27200,
+    "request_type_counts": {
+      "answer": 25600,
+      "context": 1600
+    },
+    "shard_jsonl_bytes": [
+      57127999,
+      57128034,
+      57118306,
+      57127818,
+      57128002,
+      57128103,
+      57118139,
+      57128104,
+      57118335,
+      57128180,
+      57127999,
+      57118133
+    ],
+    "shard_request_counts": [
+      2267,
+      2267,
+      2266,
+      2267,
+      2267,
+      2267,
+      2266,
+      2267,
+      2266,
+      2267,
+      2267,
+      2266
+    ],
+    "status": "PASS",
+    "strict_schema_validation": "PASS",
+    "unique_custom_ids": 27200
+  },
+  "prompts": {
+    "answer": {
+      "path": "src/benchmark/prompts/judge_answer_quality_vi_v1.md",
+      "sha256": "b32bb7f3ffe02df9aed310b26f3d0163a0951e8d3906782fbad501dae36241ec",
+      "version": "judge_answer_quality_vi_v1"
+    },
+    "context": {
+      "path": "src/benchmark/prompts/judge_context_sufficiency_vi_v1.md",
+      "sha256": "288af4218dcfc00767be028b83602af49ae652e6b856ecb84b04f4c6f7b0b0ac",
+      "version": "judge_context_sufficiency_vi_v1"
+    }
+  },
+  "run_id": "e8a588ca261b0b6730f3badd8054f5048b233dc024cd01b7078e2e06c77bd6a9",
+  "schemas": {
+    "answer": {
+      "sha256": "4e6a68c4abdc8ed6b3bc0049ecabdbaf3d7cbf5408a6faabfab6f38c2eb44321",
+      "version": "vi_raft_answer_quality_v1"
+    },
+    "context": {
+      "sha256": "13ee3c9e673f36a52cc1039102fbe7ac91cc5450023630b2fec083b95c460e90",
+      "version": "vi_raft_context_sufficiency_v1"
+    }
+  },
+  "scope": {
+    "domain": "law",
+    "evaluation_views": [
+      "R3",
+      "R5"
+    ],
+    "layer": "A_end_to_end_rag",
+    "model_scope": "all",
+    "subset": "final"
+  },
+  "source_audit": {
+    "evaluation_views": [
+      "R3",
+      "R5"
+    ],
+    "gold_rows": 800,
+    "model_count": 16,
+    "model_keys": [
+      "b0_base:base",
+      "l0_qg:legacy",
+      "s1_p100d3:best",
+      "s1_p100d3:last",
+      "s2_p80d3:best",
+      "s2_p80d3:last",
+      "s3_p60d3:best",
+      "s3_p60d3:last",
+      "s4_p40d3:best",
+      "s4_p40d3:last",
+      "s5_p100d5:best",
+      "s5_p100d5:last",
+      "s6_p80d5:best",
+      "s6_p80d5:last",
+      "s7_p80d5a:best",
+      "s7_p80d5a:last"
+    ],
+    "prediction_rows_in_scope": 25600,
+    "rag_rows": 800
+  },
+  "sources": {
+    "gold": {
+      "dataset_id": "strongpear/vi_raft_golden_benchmark_v1",
+      "revision": "8037679f6333fd7478e6ede0de95eb235b2634b1"
+    },
+    "predictions": {
+      "dataset_id": "strongpear/vi_raft_predictions_v2",
+      "revision": "cae9572435ec2d4208bfc4c4223d0352d2a87e60"
+    },
+    "rag_benchmark": {
+      "dataset_id": "strongpear/vi_raft_rag_benchmark_v2",
+      "revision": "e4455cc49dd63eee4bcee335805ef6c9affca80b"
+    }
+  }
+}

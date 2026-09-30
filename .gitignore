@@ -12,3 +12,6 @@ data_cache/
 models/
 
 .ipynb_checkpoints/
+
+*_shard_*.jsonl
+*_do_not_upload*.jsonl

@@ -1,0 +1,229 @@
+{
+  "canonical_request_jsonl": "openai_batch_requests_all_canonical_do_not_upload.jsonl",
+  "canonical_request_jsonl_sha256": "2559eac7200370a60817b0ea502ee6e6b6d2539fed80b701ef9e2bd0c5838c37",
+  "num_shards": 12,
+  "request_count": 27200,
+  "shard_manifest_version": "vi_raft_openai_batch_shards_v1",
+  "shards": [
+    {
+      "custom_ids_sha256": "42acff3494497d442c2eb580942ee8d91d529e8139e24641abadb2ea802fdd17",
+      "filename": "openai_batch_requests_shard_001_of_012.jsonl",
+      "jsonl_bytes": 58755822,
+      "jsonl_sha256": "e0623cf458c2f3d3f9cf294dee7e2015e11e0e9e73be37048e54ad2ddb17ed55",
+      "request_count": 2267,
+      "request_index_max": 27196,
+      "request_index_min": 10,
+      "request_indices_sha256": "63125c32b21d98997392013400051710965016824a61177e6d372882765edd8a",
+      "request_type_counts": {
+        "answer": 2141,
+        "context": 126
+      },
+      "shard_count": 12,
+      "shard_index": 1,
+      "upload_order": 1
+    },
+    {
+      "custom_ids_sha256": "84d0565b9161db6d32b0e41ade9c4bdec2f65def2c6e1e2ee594c43f0b49a7d5",
+      "filename": "openai_batch_requests_shard_002_of_012.jsonl",
+      "jsonl_bytes": 58745839,
+      "jsonl_sha256": "60df77fe8ab4866a1c5548883db62c0a1bc4e0e9391bb555bd170d9495b9e0e6",
+      "request_count": 2266,
+      "request_index_max": 27193,
+      "request_index_min": 8,
+      "request_indices_sha256": "59fbba7d49673f2dd732f6aede2772f5d96be4e836210aa0a5ea7e5cf0446769",
+      "request_type_counts": {
+        "answer": 2137,
+        "context": 129
+      },
+      "shard_count": 12,
+      "shard_index": 2,
+      "upload_order": 2
+    },
+    {
+      "custom_ids_sha256": "d738fa63c0d8889d3206f5f3601662a96db3bdd228132cd2ac731e27dc45e1a8",
+      "filename": "openai_batch_requests_shard_003_of_012.jsonl",
+      "jsonl_bytes": 58745905,
+      "jsonl_sha256": "b74064548e02da974bd13103aab15dd4b75fccf09df755a129945b7cc02a3b98",
+      "request_count": 2266,
+      "request_index_max": 27162,
+      "request_index_min": 2,
+      "request_indices_sha256": "9018258aaf39c6deff82eaf56cc6bfd82ff75b3681c897135a01be83c4c8856b",
+      "request_type_counts": {
+        "answer": 2128,
+        "context": 138
+      },
+      "shard_count": 12,
+      "shard_index": 3,
+      "upload_order": 3
+    },
+    {
+      "custom_ids_sha256": "a7f6a840ea3d2bf0d5c0226e6fb6dae4a6600cacd20655ba09f80aa3d489892b",
+      "filename": "openai_batch_requests_shard_004_of_012.jsonl",
+      "jsonl_bytes": 58755720,
+      "jsonl_sha256": "4cd33e8dd20364a8c6d31514f402c37db4f19313a0268091ce7e7920155ceddc",
+      "request_count": 2267,
+      "request_index_max": 27179,
+      "request_index_min": 18,
+      "request_indices_sha256": "75e689f2f301c21d6ef26d1c030c42f6889a60c905a2124871e0879dd2b13bb7",
+      "request_type_counts": {
+        "answer": 2136,
+        "context": 131
+      },
+      "shard_count": 12,
+      "shard_index": 4,
+      "upload_order": 4
+    },
+    {
+      "custom_ids_sha256": "d7797b8d38e9c4c620f5b1f1f1feb0c51683ea3856a87fb7786b187ef9e54fb4",
+      "filename": "openai_batch_requests_shard_005_of_012.jsonl",
+      "jsonl_bytes": 58755670,
+      "jsonl_sha256": "a0a711b5ebe644972e72732d14ff47da294f8926334722b78a9d3494d1189b4d",
+      "request_count": 2267,
+      "request_index_max": 27199,
+      "request_index_min": 1,
+      "request_indices_sha256": "081bbd9cfce542fb8b31b3f9571d7303d75b14e11e1be9a55dcd6ed6163877a4",
+      "request_type_counts": {
+        "answer": 2139,
+        "context": 128
+      },
+      "shard_count": 12,
+      "shard_index": 5,
+      "upload_order": 5
+    },
+    {
+      "custom_ids_sha256": "e060dd8e4aedfaecb6e824aeff027e743c76a79c633c72380e8178280e214b3b",
+      "filename": "openai_batch_requests_shard_006_of_012.jsonl",
+      "jsonl_bytes": 58745857,
+      "jsonl_sha256": "0d9b11db147dd8593f22c20ab92e56a41dc976e141423b17b3a7da88fc29dd1d",
+      "request_count": 2266,
+      "request_index_max": 27189,
+      "request_index_min": 6,
+      "request_indices_sha256": "ae4cb285376f2f5183eb27d4f4ae252f901a3aef8b829a4ab9934e0f818cf349",
+      "request_type_counts": {
+        "answer": 2124,
+        "context": 142
+      },
+      "shard_count": 12,
+      "shard_index": 6,
+      "upload_order": 6
+    },
+    {
+      "custom_ids_sha256": "4db483dd4bdde52cd242b7978b39a762176f030d2379d762f5ce1d24b8131598",
+      "filename": "openai_batch_requests_shard_007_of_012.jsonl",
+      "jsonl_bytes": 58755766,
+      "jsonl_sha256": "fd4eafc04a295e5e296b9cbc048756a0bed4ac3c11fbc2791747e4e8ec0bd1b0",
+      "request_count": 2267,
+      "request_index_max": 27154,
+      "request_index_min": 0,
+      "request_indices_sha256": "1260b5762cb47256fbd8343d6c3c0c1be4002af3f73417e83b6d24a673a43620",
+      "request_type_counts": {
+        "answer": 2136,
+        "context": 131
+      },
+      "shard_count": 12,
+      "shard_index": 7,
+      "upload_order": 7
+    },
+    {
+      "custom_ids_sha256": "dbe5fbf528a2f16cd18d8f7d0b006e50d416823ab73d676456645833ce76af7f",
+      "filename": "openai_batch_requests_shard_008_of_012.jsonl",
+      "jsonl_bytes": 58755456,
+      "jsonl_sha256": "fe560672884d21955ae2b53b1ade25c1b8fa1083c34eb5ed0c4180a0e7c4c265",
+      "request_count": 2267,
+      "request_index_max": 27198,
+      "request_index_min": 5,
+      "request_indices_sha256": "ea33a741ad85c8b820567a0bc6335de7f535283cfc553d623307a2595f8d9c51",
+      "request_type_counts": {
+        "answer": 2137,
+        "context": 130
+      },
+      "shard_count": 12,
+      "shard_index": 8,
+      "upload_order": 8
+    },
+    {
+      "custom_ids_sha256": "5d3ff119136774bf896a49e8b50691487edcce6c4551873817614ea0fbe30d1b",
+      "filename": "openai_batch_requests_shard_009_of_012.jsonl",
+      "jsonl_bytes": 58745913,
+      "jsonl_sha256": "9477a0c994ef961233841585baa637e6012514dc61b8820f71fb1400314550b4",
+      "request_count": 2266,
+      "request_index_max": 27182,
+      "request_index_min": 3,
+      "request_indices_sha256": "02fc91b60a72bf2131a4a6acf30d6aeb8b1e596e9c145dac82c1d1c014b74808",
+      "request_type_counts": {
+        "answer": 2129,
+        "context": 137
+      },
+      "shard_count": 12,
+      "shard_index": 9,
+      "upload_order": 9
+    },
+    {
+      "custom_ids_sha256": "f4d1d41a905d23eb6a8ece764635ace64cfe5e625feae0d8c6c3650bda644d37",
+      "filename": "openai_batch_requests_shard_010_of_012.jsonl",
+      "jsonl_bytes": 58755691,
+      "jsonl_sha256": "45b9205183a4baa24365a6fa1094f0ba9d4c3994b76146602b42f3666fd4ebdc",
+      "request_count": 2267,
+      "request_index_max": 27181,
+      "request_index_min": 22,
+      "request_indices_sha256": "170b92c25d0388cd46f8345c18f6e74309a022afee10c3b880794ec35859e7d2",
+      "request_type_counts": {
+        "answer": 2133,
+        "context": 134
+      },
+      "shard_count": 12,
+      "shard_index": 10,
+      "upload_order": 10
+    },
+    {
+      "custom_ids_sha256": "d9a62371034f4a9f6bdafccf2c179fabe375ddd12695e1aa604870132e72df60",
+      "filename": "openai_batch_requests_shard_011_of_012.jsonl",
+      "jsonl_bytes": 58755693,
+      "jsonl_sha256": "c36a5f5a660cd406cf7385ecb685a3e327e1cce5edcf64d8b238b038f5cfed87",
+      "request_count": 2267,
+      "request_index_max": 27197,
+      "request_index_min": 15,
+      "request_indices_sha256": "28391491a443d173305e6993a09350ea1162f7b1e603d638a7432406b68c1c35",
+      "request_type_counts": {
+        "answer": 2140,
+        "context": 127
+      },
+      "shard_count": 12,
+      "shard_index": 11,
+      "upload_order": 11
+    },
+    {
+      "custom_ids_sha256": "bfd1cd0a69464e055608c8c834cb282cbfd7c94e8502b3b3ad2e8894ff0a9ab1",
+      "filename": "openai_batch_requests_shard_012_of_012.jsonl",
+      "jsonl_bytes": 58755717,
+      "jsonl_sha256": "1100fe54d8bd771a10c3365e8aedaf0b3d6c22dfcd4b32cb21f90d2e81cc0cf3",
+      "request_count": 2267,
+      "request_index_max": 27180,
+      "request_index_min": 12,
+      "request_indices_sha256": "042a74768f7c34784fc4b5294b8875076a87938ae3a97454ae8d55f5d9c14a9f",
+      "request_type_counts": {
+        "answer": 2120,
+        "context": 147
+      },
+      "shard_count": 12,
+      "shard_index": 12,
+      "upload_order": 12
+    }
+  ],
+  "total_jsonl_bytes": 705029049,
+  "upload_files": [
+    "openai_batch_requests_shard_001_of_012.jsonl",
+    "openai_batch_requests_shard_002_of_012.jsonl",
+    "openai_batch_requests_shard_003_of_012.jsonl",
+    "openai_batch_requests_shard_004_of_012.jsonl",
+    "openai_batch_requests_shard_005_of_012.jsonl",
+    "openai_batch_requests_shard_006_of_012.jsonl",
+    "openai_batch_requests_shard_007_of_012.jsonl",
+    "openai_batch_requests_shard_008_of_012.jsonl",
+    "openai_batch_requests_shard_009_of_012.jsonl",
+    "openai_batch_requests_shard_010_of_012.jsonl",
+    "openai_batch_requests_shard_011_of_012.jsonl",
+    "openai_batch_requests_shard_012_of_012.jsonl"
+  ],
+  "upload_policy": "sequential_to_respect_enqueued_token_limit"
+}

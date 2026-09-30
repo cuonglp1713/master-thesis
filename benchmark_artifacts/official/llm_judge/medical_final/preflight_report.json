@@ -1,0 +1,81 @@
+{
+  "api_key_like_strings": 0,
+  "canonical_jsonl_uploadable": false,
+  "endpoints": [
+    "/v1/chat/completions"
+  ],
+  "estimated_jsonl_bytes": 705029049,
+  "judge_models": [
+    "gpt-4o-mini-2024-07-18"
+  ],
+  "largest_planned_shard_bytes": 58755822,
+  "max_batch_bytes": 200000000,
+  "max_batch_requests": 50000,
+  "model_identity_leaks": 0,
+  "num_shards": 12,
+  "planned_shard_jsonl_bytes": [
+    58755822,
+    58745839,
+    58745905,
+    58755720,
+    58755670,
+    58745857,
+    58755766,
+    58755456,
+    58745913,
+    58755691,
+    58755693,
+    58755717
+  ],
+  "planned_shard_request_counts": [
+    2267,
+    2266,
+    2266,
+    2267,
+    2267,
+    2266,
+    2267,
+    2267,
+    2266,
+    2267,
+    2267,
+    2267
+  ],
+  "planned_upload_shards": 12,
+  "request_rows": 27200,
+  "request_type_counts": {
+    "answer": 25600,
+    "context": 1600
+  },
+  "shard_jsonl_bytes": [
+    58755822,
+    58745839,
+    58745905,
+    58755720,
+    58755670,
+    58745857,
+    58755766,
+    58755456,
+    58745913,
+    58755691,
+    58755693,
+    58755717
+  ],
+  "shard_request_counts": [
+    2267,
+    2266,
+    2266,
+    2267,
+    2267,
+    2266,
+    2267,
+    2267,
+    2266,
+    2267,
+    2267,
+    2267
+  ],
+  "status": "PASS",
+  "strict_schema_validation": "PASS",
+  "unique_custom_ids": 27200
+}

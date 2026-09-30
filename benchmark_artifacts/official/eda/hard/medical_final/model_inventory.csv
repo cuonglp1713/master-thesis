@@ -1,0 +1,17 @@
+scenario_id,scenario_label,checkpoint_role,status,model_key,model_id,model_revision
+B0-BASE,B0 Base,base-model,available,b0_base:base,meta-llama/Llama-3.1-8B,d04e592bb4f6aa9cfee91e2e20afa771667e1d4b
+L0-QG,L0 Q+G,legacy-final,available,l0_qg:legacy,strongpear/Llama3.1-8B-QA_CoT-MEDICAL-Instruct-r64,4a4c5d8c6f73465afb34cc1ebba19c53548133d7
+S1-P100-3DOCS,S1 P100-3D,best-eval-loss,available,s1_p100d3:best,strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64-best-eval-loss,97caad435c2338c22800402018999c6c76be5a57
+S1-P100-3DOCS,S1 P100-3D,last-full-epoch,available,s1_p100d3:last,strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-MEDICAL-Instruct-r64-last-full-epoch,8d54e110a2956eaf0b9a52cee0ca5b0d2274c17b
+S2-PMIX-P80-3DOCS,S2 P80-3D,best-eval-loss,available,s2_p80d3:best,strongpear/Llama3.1-8B-RAFT_PMIX_P80_3DOCS_CoT_A-MEDICAL-Instruct-r64-best-eval-loss,1914e179b0c421917a561234b2240ecea11c154d
+S2-PMIX-P80-3DOCS,S2 P80-3D,last-full-epoch,available,s2_p80d3:last,strongpear/Llama3.1-8B-RAFT_PMIX_P80_3DOCS_CoT_A-MEDICAL-Instruct-r64-last-full-epoch,c9c8140ecf905d8e6511d1c4d47e4957e42ac2b7
+S3-PMIX-P60-3DOCS,S3 P60-3D,best-eval-loss,available,s3_p60d3:best,strongpear/Llama3.1-8B-RAFT_PMIX_P60_3DOCS_CoT_A-MEDICAL-Instruct-r64-best-eval-loss,f2f53709b9f0c8bbe22dc9c34e1f1c69e08bd6eb
+S3-PMIX-P60-3DOCS,S3 P60-3D,last-full-epoch,available,s3_p60d3:last,strongpear/Llama3.1-8B-RAFT_PMIX_P60_3DOCS_CoT_A-MEDICAL-Instruct-r64-last-full-epoch,a8ea060f9fe1c0d337e3d4885ecb3ee78f99a792
+S4-PMIX-P40-3DOCS,S4 P40-3D,best-eval-loss,available,s4_p40d3:best,strongpear/Llama3.1-8B-RAFT_PMIX_P40_3DOCS_CoT_A-MEDICAL-Instruct-r64-best-eval-loss,34c6206b68bf7d612b5ee09aafac5f5b0f5239bf
+S4-PMIX-P40-3DOCS,S4 P40-3D,last-full-epoch,available,s4_p40d3:last,strongpear/Llama3.1-8B-RAFT_PMIX_P40_3DOCS_CoT_A-MEDICAL-Instruct-r64-last-full-epoch,f21cd5e2b71e8ce8791a8a9f8afdef9f8e5ed894
+S5-P100-5DOCS,S5 P100-5D,best-eval-loss,available,s5_p100d5:best,strongpear/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-MEDICAL-Instruct-r64-best-eval-loss,c56fcbed3afbf48dfbe733dcf52713c542e3e386
+S5-P100-5DOCS,S5 P100-5D,last-full-epoch,available,s5_p100d5:last,strongpear/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-MEDICAL-Instruct-r64-last-full-epoch,9d0d7616d033f6f5a76a972f03264d9d6950de30
+S6-PMIX-P80-5DOCS,S6 P80-5D,best-eval-loss,available,s6_p80d5:best,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_CoT_A-MEDICAL-Instruct-r64-best-eval-loss,bc99eeb5ad0369024c7e94b832c2063203b94ec6
+S6-PMIX-P80-5DOCS,S6 P80-5D,last-full-epoch,available,s6_p80d5:last,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_CoT_A-MEDICAL-Instruct-r64-last-full-epoch,05f1dc04fac3814373d7f76ec866c6d73fd29d71
+S7-PMIX-P80-5DOCS-A,S7 P80-5D-A,best-eval-loss,available,s7_p80d5a:best,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_A-MEDICAL-Instruct-r64-best-eval-loss,eb9369eb126df68041d43efc114a1c133bec69b5
+S7-PMIX-P80-5DOCS-A,S7 P80-5D-A,last-full-epoch,available,s7_p80d5a:last,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_A-MEDICAL-Instruct-r64-last-full-epoch,60b9911012e26fd5a416901591afcac73d7c5abb

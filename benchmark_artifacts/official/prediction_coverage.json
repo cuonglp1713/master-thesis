@@ -1,0 +1,73 @@
+{
+  "status": "PASS",
+  "dataset_id": "strongpear/vi_raft_predictions_v2",
+  "revision": "cae9572435ec2d4208bfc4c4223d0352d2a87e60",
+  "splits": {
+    "law_calibration": {
+      "status": "PASS",
+      "rows": 6400,
+      "models": 16,
+      "views": [
+        "R3",
+        "R5"
+      ],
+      "rows_per_model_view": 200,
+      "expected_total_rows": 6400
+    },
+    "law_final": {
+      "status": "PASS",
+      "rows": 25600,
+      "models": 16,
+      "views": [
+        "R3",
+        "R5"
+      ],
+      "rows_per_model_view": 800,
+      "expected_total_rows": 25600
+    },
+    "medical_calibration": {
+      "status": "PASS",
+      "rows": 6400,
+      "models": 16,
+      "views": [
+        "R3",
+        "R5"
+      ],
+      "rows_per_model_view": 200,
+      "expected_total_rows": 6400
+    },
+    "medical_final": {
+      "status": "PASS",
+      "rows": 25600,
+      "models": 16,
+      "views": [
+        "R3",
+        "R5"
+      ],
+      "rows_per_model_view": 800,
+      "expected_total_rows": 25600
+    },
+    "wiki_calibration": {
+      "status": "PASS",
+      "rows": 6400,
+      "models": 16,
+      "views": [
+        "R3",
+        "R5"
+      ],
+      "rows_per_model_view": 200,
+      "expected_total_rows": 6400
+    },
+    "wiki_final": {
+      "status": "PASS",
+      "rows": 25600,
+      "models": 16,
+      "views": [
+        "R3",
+        "R5"
+      ],
+      "rows_per_model_view": 800,
+      "expected_total_rows": 25600
+    }
+  }
+}

@@ -129,8 +129,13 @@ DELTA_METRICS = (
 RELIABILITY_METRICS = (
     ("strict_format_compliance", "Đúng format"),
     ("parse_marker_rate", "Parser dùng marker"),
+    ("generation_success_rate", "Có câu trả lời"),
     ("completion_rate", "Không bị truncate"),
 )
+ALLOWED_METRIC_STATUSES = {
+    "completed",
+    "completed_empty_generation",
+}
 SPECIALIZED_METRICS = (
     ("yes_no_correct", "Yes/No accuracy", "yes_no_applicable"),
     ("numeric_f1", "Numeric F1", "numeric_applicable"),
@@ -339,8 +344,10 @@ def validate_scores(scores: Dataset, args: argparse.Namespace) -> dict[str, obje
         label = f"row {index}"
         if row["domain"] != args.domain or row["benchmark_subset"] != args.subset:
             raise ValueError(f"{label}: domain/subset không đúng.")
-        if row["metric_status"] != "completed":
-            raise ValueError(f"{label}: metric_status chưa completed.")
+        if row["metric_status"] not in ALLOWED_METRIC_STATUSES:
+            raise ValueError(
+                f"{label}: metric_status không hỗ trợ: {row['metric_status']}."
+            )
         if row["hard_score_id"] in hard_ids:
             raise ValueError(f"hard_score_id trùng: {row['hard_score_id']}")
         if row["prediction_id"] in prediction_ids:
@@ -407,6 +414,7 @@ def validate_scores(scores: Dataset, args: argparse.Namespace) -> dict[str, obje
         "prediction_revisions": sorted(prediction_revisions),
         "gold_revisions": sorted(gold_revisions),
         "rag_benchmark_revisions": sorted(rag_benchmark_revisions),
+        "metric_status_counts": dict(sorted(Counter(scores["metric_status"]).items())),
         "paired_membership": not incomplete and not unequal,
     }
 
@@ -460,6 +468,10 @@ def aggregate_scores(scores: Dataset) -> list[dict[str, object]]:
             "parse_marker_rate": sum(row["parse_status"] == "marker" for row in rows)
             / len(rows),
             "parse_success_rate": sum(bool(row["parse_success"]) for row in rows)
+            / len(rows),
+            "generation_success_rate": sum(
+                row["metric_status"] == "completed" for row in rows
+            )
             / len(rows),
             "completion_rate": 1.0
             - sum(bool(row["generation_truncated"]) for row in rows) / len(rows),
@@ -719,11 +731,18 @@ def plot_reliability(
     plt, _ = configure_plotting()
     fig, ax = plt.subplots(figsize=(11.5, 5.5))
     x = np.arange(len(rows))
-    width = 0.24
-    colors = ["#4C78A8", "#72B7B2", "#F58518"]
+    width = 0.18
+    colors = ["#4C78A8", "#72B7B2", "#E45756", "#F58518"]
+    center = (len(RELIABILITY_METRICS) - 1) / 2
     for index, ((metric, label), color) in enumerate(zip(RELIABILITY_METRICS, colors)):
         values = [float(row[metric]) for row in rows]
-        bars = ax.bar(x + (index - 1) * width, values, width, label=label, color=color)
+        bars = ax.bar(
+            x + (index - center) * width,
+            values,
+            width,
+            label=label,
+            color=color,
+        )
         ax.bar_label(bars, labels=[f"{100*v:.0f}%" for v in values], padding=2, fontsize=7)
     ax.set_xticks(x, [str(row["scenario_label"]) for row in rows], rotation=25, ha="right")
     ax.set_ylim(0, 1.12)
@@ -733,7 +752,7 @@ def plot_reliability(
         y=0.98,
         fontweight="bold",
     )
-    fig.legend(ncols=3, loc="upper center", bbox_to_anchor=(0.5, 0.92))
+    fig.legend(ncols=4, loc="upper center", bbox_to_anchor=(0.5, 0.92))
     add_calibration_note(fig, domain, subset, view)
     fig.tight_layout(rect=(0, 0.04, 1, 0.84))
     paths = save_figure(fig, output / "04_format_and_generation_reliability", formats, dpi)
@@ -1328,6 +1347,7 @@ def main() -> None:
             "Calibration is for protocol/EDA, not final headline conclusions.",
             "Lexical hard metrics do not replace LLM-judge or human evaluation.",
             "Answer-type metrics must always be read with their applicable n.",
+            "Empty-generation rows remain in coverage and are scored as empty answers.",
             "Best-vs-last is sensitivity analysis; last-full-epoch is primary by default.",
         ],
     }

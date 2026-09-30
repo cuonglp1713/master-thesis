@@ -1,0 +1,128 @@
+{
+  "created_at_utc": "2026-09-30T04:25:45.625990+00:00",
+  "eda_protocol": "vi_raft_hard_eda_rag_v2",
+  "scope": {
+    "domain": "law",
+    "subset": "calibration",
+    "primary_view": "R3"
+  },
+  "source": {
+    "kind": "huggingface",
+    "dataset_id": "strongpear/vi_raft_scores_v2",
+    "config": "hard",
+    "split": "law_calibration",
+    "revision": "c6ec60d0d134d1b4afba9548438edec0a4fa6cef"
+  },
+  "resolved_score_revision": "c6ec60d0d134d1b4afba9548438edec0a4fa6cef",
+  "primary_checkpoint": "last-full-epoch",
+  "formats": [
+    "png",
+    "pdf"
+  ],
+  "dpi": 300,
+  "audit": {
+    "rows": 6400,
+    "models": 16,
+    "views": [
+      "R3",
+      "R5"
+    ],
+    "rows_by_model_view": {
+      "b0_base:base@R3": 200,
+      "b0_base:base@R5": 200,
+      "l0_qg:legacy@R3": 200,
+      "l0_qg:legacy@R5": 200,
+      "s1_p100d3:best@R3": 200,
+      "s1_p100d3:best@R5": 200,
+      "s1_p100d3:last@R3": 200,
+      "s1_p100d3:last@R5": 200,
+      "s2_p80d3:best@R3": 200,
+      "s2_p80d3:best@R5": 200,
+      "s2_p80d3:last@R3": 200,
+      "s2_p80d3:last@R5": 200,
+      "s3_p60d3:best@R3": 200,
+      "s3_p60d3:best@R5": 200,
+      "s3_p60d3:last@R3": 200,
+      "s3_p60d3:last@R5": 200,
+      "s4_p40d3:best@R3": 200,
+      "s4_p40d3:best@R5": 200,
+      "s4_p40d3:last@R3": 200,
+      "s4_p40d3:last@R5": 200,
+      "s5_p100d5:best@R3": 200,
+      "s5_p100d5:best@R5": 200,
+      "s5_p100d5:last@R3": 200,
+      "s5_p100d5:last@R5": 200,
+      "s6_p80d5:best@R3": 200,
+      "s6_p80d5:best@R5": 200,
+      "s6_p80d5:last@R3": 200,
+      "s6_p80d5:last@R5": 200,
+      "s7_p80d5a:best@R3": 200,
+      "s7_p80d5a:best@R5": 200,
+      "s7_p80d5a:last@R3": 200,
+      "s7_p80d5a:last@R5": 200
+    },
+    "hard_metric_protocol": [
+      "vi_hard_metrics_rag_v2"
+    ],
+    "prediction_revisions": [
+      "cae9572435ec2d4208bfc4c4223d0352d2a87e60"
+    ],
+    "gold_revisions": [
+      "8037679f6333fd7478e6ede0de95eb235b2634b1"
+    ],
+    "rag_benchmark_revisions": [
+      "e4455cc49dd63eee4bcee335805ef6c9affca80b"
+    ],
+    "metric_status_counts": {
+      "completed": 6400
+    },
+    "paired_membership": true
+  },
+  "available_scenarios": [
+    "B0-BASE",
+    "L0-QG",
+    "S1-P100-3DOCS",
+    "S2-PMIX-P80-3DOCS",
+    "S3-PMIX-P60-3DOCS",
+    "S4-PMIX-P40-3DOCS",
+    "S5-P100-5DOCS",
+    "S6-PMIX-P80-5DOCS",
+    "S7-PMIX-P80-5DOCS-A"
+  ],
+  "generated_files": [
+    "01_primary_hard_metrics_by_scenario.png",
+    "01_primary_hard_metrics_by_scenario.pdf",
+    "02_p_sweep_3docs_raft_style.png",
+    "02_p_sweep_3docs_raft_style.pdf",
+    "03_delta_vs_base_heatmap.png",
+    "03_delta_vs_base_heatmap.pdf",
+    "04_format_and_generation_reliability.png",
+    "04_format_and_generation_reliability.pdf",
+    "05_answer_type_metrics.png",
+    "05_answer_type_metrics.pdf",
+    "06_win_tie_loss_vs_base.png",
+    "06_win_tie_loss_vs_base.pdf",
+    "07_answer_length_vs_token_f1.png",
+    "07_answer_length_vs_token_f1.pdf",
+    "08_best_vs_last_checkpoint_sensitivity.png",
+    "08_best_vs_last_checkpoint_sensitivity.pdf",
+    "09_train_document_count_ablation.png",
+    "09_train_document_count_ablation.pdf",
+    "10_cot_vs_answer_only_ablation.png",
+    "10_cot_vs_answer_only_ablation.pdf",
+    "11_test_document_topk_robustness_raft_style.png",
+    "11_test_document_topk_robustness_raft_style.pdf",
+    "12_retrieval_hit_conditioned_performance_r3.png",
+    "12_retrieval_hit_conditioned_performance_r3.pdf",
+    "12_retrieval_hit_conditioned_performance_r5.png",
+    "12_retrieval_hit_conditioned_performance_r5.pdf"
+  ],
+  "skipped_plots": [],
+  "interpretation_guardrails": [
+    "Calibration is for protocol/EDA, not final headline conclusions.",
+    "Lexical hard metrics do not replace LLM-judge or human evaluation.",
+    "Answer-type metrics must always be read with their applicable n.",
+    "Empty-generation rows remain in coverage and are scored as empty answers.",
+    "Best-vs-last is sensitivity analysis; last-full-epoch is primary by default."
+  ]
+}

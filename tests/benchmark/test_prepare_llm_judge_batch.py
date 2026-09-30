@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from datasets import Dataset
 import pyarrow.parquet as pq
@@ -226,6 +227,20 @@ class PrepareBatchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "num-shards"):
             validate_args(make_args(num_shards=0))
 
+    def test_full_final_requires_four_to_twelve_shards(self):
+        common = {
+            "mode": "full",
+            "subset": "final",
+            "allow_final": True,
+            "test_size": None,
+        }
+        with self.assertRaisesRegex(ValueError, "4..12"):
+            validate_args(make_args(**common, num_shards=3))
+        validate_args(make_args(**common, num_shards=4))
+        validate_args(make_args(**common, num_shards=12))
+        with self.assertRaisesRegex(ValueError, "4..12"):
+            validate_args(make_args(**common, num_shards=13))
+
     def test_source_validation_and_stratified_selection(self):
         args = make_args()
         audit = validate_sources(self.golden, self.rag, self.predictions, args)
@@ -282,6 +297,7 @@ class PrepareBatchTest(unittest.TestCase):
             audit["identity_values"],
             expected_context_rows=12,
             expected_answer_rows=24,
+            num_shards=args.num_shards,
         )
         self.assertEqual(preflight["request_rows"], 36)
         self.assertEqual(preflight["model_identity_leaks"], 0)
@@ -378,6 +394,7 @@ class PrepareBatchTest(unittest.TestCase):
             audit["identity_values"],
             expected_context_rows=12,
             expected_answer_rows=24,
+            num_shards=args.num_shards,
         )
         with tempfile.TemporaryDirectory() as directory:
             args.output_dir = str(Path(directory) / "e5_sharded")
@@ -414,6 +431,48 @@ class PrepareBatchTest(unittest.TestCase):
                 output_dir / "request_manifest.parquet"
             ).to_pylist()
             self.assertEqual({row["batch_shard_index"] for row in stored_rows}, {1, 2})
+
+    def test_preflight_applies_byte_limit_to_upload_shards_not_canonical(self):
+        args = make_args(test_size=6, num_shards=2)
+        audit = validate_sources(self.golden, self.rag, self.predictions, args)
+        gold, rag, predictions, _ = select_scope(
+            self.golden, self.rag, self.predictions, args
+        )
+        requests, manifests = build_batch_requests(
+            gold, rag, predictions, self.prompts, args
+        )
+        total_bytes = sum(
+            len(
+                (
+                    json.dumps(
+                        row,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    )
+                    + "\n"
+                ).encode("utf-8")
+            )
+            for row in requests
+        )
+        synthetic_limit = total_bytes * 3 // 5
+        with patch(
+            "src.benchmark.prepare_llm_judge_batch.MAX_BATCH_BYTES",
+            synthetic_limit,
+        ):
+            preflight = validate_batch_requests(
+                requests,
+                manifests,
+                audit["identity_values"],
+                expected_context_rows=12,
+                expected_answer_rows=24,
+                num_shards=2,
+            )
+        self.assertGreater(preflight["estimated_jsonl_bytes"], synthetic_limit)
+        self.assertFalse(preflight["canonical_jsonl_uploadable"])
+        self.assertLessEqual(
+            preflight["largest_planned_shard_bytes"], synthetic_limit
+        )
 
 
 if __name__ == "__main__":

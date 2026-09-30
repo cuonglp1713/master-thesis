@@ -1,0 +1,17 @@
+scenario_id,scenario_label,checkpoint_role,status,model_key,model_id,model_revision
+B0-BASE,B0 Base,base-model,available,b0_base:base,meta-llama/Llama-3.1-8B,d04e592bb4f6aa9cfee91e2e20afa771667e1d4b
+L0-QG,L0 Q+G,legacy-final,available,l0_qg:legacy,strongpear/Llama3.1-8B-QA_CoT-WIKI-Instruct-r64,b51e1ff0ef878f1cf1a19a0a7960d8eea4d7b4a2
+S1-P100-3DOCS,S1 P100-3D,best-eval-loss,available,s1_p100d3:best,strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64-best-eval-loss,fae76cbe19f716fcdd3a29971a4a53a10c1c93fd
+S1-P100-3DOCS,S1 P100-3D,last-full-epoch,available,s1_p100d3:last,strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-WIKI-Instruct-r64-last-full-epoch,8332291f96fc6d11d8058f8d57c9a7edcefc02df
+S2-PMIX-P80-3DOCS,S2 P80-3D,best-eval-loss,available,s2_p80d3:best,strongpear/Llama3.1-8B-RAFT_PMIX_P80_3DOCS_CoT_A-WIKI-Instruct-r64-best-eval-loss,4f50ea88f7d0a4544ca83f513ca055c259edd3ce
+S2-PMIX-P80-3DOCS,S2 P80-3D,last-full-epoch,available,s2_p80d3:last,strongpear/Llama3.1-8B-RAFT_PMIX_P80_3DOCS_CoT_A-WIKI-Instruct-r64-last-full-epoch,79547a33942105e3836e23a2fd35c5ddd5f4eac5
+S3-PMIX-P60-3DOCS,S3 P60-3D,best-eval-loss,available,s3_p60d3:best,strongpear/Llama3.1-8B-RAFT_PMIX_P60_3DOCS_CoT_A-WIKI-Instruct-r64-best-eval-loss,41717467d25a357be79fd18ebe88113cd8e89b11
+S3-PMIX-P60-3DOCS,S3 P60-3D,last-full-epoch,available,s3_p60d3:last,strongpear/Llama3.1-8B-RAFT_PMIX_P60_3DOCS_CoT_A-WIKI-Instruct-r64-last-full-epoch,0622879df7b9818971f78eef56f0b91bf9a8247b
+S4-PMIX-P40-3DOCS,S4 P40-3D,best-eval-loss,available,s4_p40d3:best,strongpear/Llama3.1-8B-RAFT_PMIX_P40_3DOCS_CoT_A-WIKI-Instruct-r64-best-eval-loss,51ba3c1a46b98048adc2f94046c4bcbbebfdfbb5
+S4-PMIX-P40-3DOCS,S4 P40-3D,last-full-epoch,available,s4_p40d3:last,strongpear/Llama3.1-8B-RAFT_PMIX_P40_3DOCS_CoT_A-WIKI-Instruct-r64-last-full-epoch,f852c2a7d5b334fd32297da0b5b38f6b722cc363
+S5-P100-5DOCS,S5 P100-5D,best-eval-loss,available,s5_p100d5:best,strongpear/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-WIKI-Instruct-r64-best-eval-loss,527b1cd514eb0bdffc4fa8a4dd7af4e853b26b02
+S5-P100-5DOCS,S5 P100-5D,last-full-epoch,available,s5_p100d5:last,strongpear/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-WIKI-Instruct-r64-last-full-epoch,2b19d0a4b07d761d9622c0c46a85b0a143e10014
+S6-PMIX-P80-5DOCS,S6 P80-5D,best-eval-loss,available,s6_p80d5:best,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_CoT_A-WIKI-Instruct-r64-best-eval-loss,290773f1f6eb3614cfdbffd747fd4e43d051c17e
+S6-PMIX-P80-5DOCS,S6 P80-5D,last-full-epoch,available,s6_p80d5:last,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_CoT_A-WIKI-Instruct-r64-last-full-epoch,91b2af704a08b477c9c077a8d25ecf2712cc1090
+S7-PMIX-P80-5DOCS-A,S7 P80-5D-A,best-eval-loss,available,s7_p80d5a:best,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_A-WIKI-Instruct-r64-best-eval-loss,47c3efefca31d898e95559cc0c20d5a568b75bce
+S7-PMIX-P80-5DOCS-A,S7 P80-5D-A,last-full-epoch,available,s7_p80d5a:last,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_A-WIKI-Instruct-r64-last-full-epoch,b091b5f955f49b957774ba357b5fb2d27f2721c3

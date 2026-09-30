@@ -149,30 +149,25 @@ HF_TOKEN=... uv run --frozen python src/benchmark/eda_hard_metrics.py \
 
 ## 5. Chuẩn bị OpenAI Batch cho LLM judge
 
-Chạy full, exact mini snapshot, `model-scope all`. Calibration ví dụ chia 16
-shard; final chia 64 shard để dễ chạy tuần tự theo quota. Có thể tăng số shard
-mà không đổi semantic protocol.
+LLM judge chính thức chỉ chạy trên `final`; bỏ qua calibration để tiết kiệm chi
+phí. Chạy full, exact mini snapshot, `model-scope all`. Mỗi final split có
+27.200 requests và khoảng 650–700 MB canonical JSONL. File canonical chỉ giữ
+local để audit/parse; upload 4–12 shard, mặc định khuyến nghị 4 shard. Builder
+cân bằng theo UTF-8 bytes và kiểm tra giới hạn 200 MB/50.000 request trên
+**từng file upload**, không áp giới hạn này lên canonical JSONL.
 
 ```bash
 HF_TOKEN=... uv run --frozen python src/benchmark/prepare_llm_judge_batch.py \
-  --mode full --domain law --subset calibration \
-  --prediction-revision <PREDICTION_SHA> --model-scope all \
-  --judge-model gpt-4o-mini-2024-07-18 --num-shards 16 \
-  --output-dir benchmark_artifacts/official/llm_judge/law_calibration
-
-HF_TOKEN=... uv run --frozen python src/benchmark/prepare_llm_judge_batch.py \
   --mode full --domain law --subset final --allow-final \
   --prediction-revision <PREDICTION_SHA> --model-scope all \
-  --judge-model gpt-4o-mini-2024-07-18 --num-shards 64 \
+  --judge-model gpt-4o-mini-2024-07-18 --num-shards 4 \
   --output-dir benchmark_artifacts/official/llm_judge/law_final
 ```
 
-Lặp hai lệnh trên cho `medical` và `wiki`, đổi domain/output directory.
-
-Expected request counts cho mỗi domain:
-
-- calibration: `400 context + 6.400 answer = 6.800`;
-- final: `1.600 context + 25.600 answer = 27.200`.
+Lặp lệnh final trên cho `medical` và `wiki`, đổi domain/output directory.
+Expected cho mỗi domain final: `1.600 context + 25.600 answer = 27.200`
+requests. Nếu một shard vẫn vượt giới hạn tài khoản/queue, tạo lại run directory
+mới với 6, 8, 10 hoặc 12 shard; request membership và semantic protocol không đổi.
 
 Trong mỗi run directory:
 
@@ -184,14 +179,14 @@ Trong mỗi run directory:
 
 ## 6. Merge các Batch shard
 
-Ví dụ LAW calibration; liệt kê đầy đủ mọi output file và error file nếu có:
+Ví dụ LAW final; liệt kê đầy đủ mọi output file và error file nếu có:
 
 ```bash
 uv run --frozen python src/benchmark/merge_llm_judge_batch_outputs.py \
-  --run-dir benchmark_artifacts/official/llm_judge/law_calibration \
-  --batch-output-jsonl benchmark_artifacts/official/llm_judge/law_calibration/downloads/batch_*_output.jsonl \
-  --batch-error-jsonl benchmark_artifacts/official/llm_judge/law_calibration/downloads/batch_*_errors.jsonl \
-  --output-dir benchmark_artifacts/official/llm_judge/law_calibration/merged_v1
+  --run-dir benchmark_artifacts/official/llm_judge/law_final \
+  --batch-output-jsonl benchmark_artifacts/official/llm_judge/law_final/downloads/batch_*_output.jsonl \
+  --batch-error-jsonl benchmark_artifacts/official/llm_judge/law_final/downloads/batch_*_errors.jsonl \
+  --output-dir benchmark_artifacts/official/llm_judge/law_final/merged_v1
 ```
 
 Nếu không có error file, bỏ toàn bộ `--batch-error-jsonl ...`. Merger không phụ
@@ -208,19 +203,19 @@ Thay `<MERGED_BATCH_ID>` bằng ID logic có trong log, dạng
 ```bash
 uv run --frozen python src/benchmark/score_llm_metrics.py \
   --mode full \
-  --run-dir benchmark_artifacts/official/llm_judge/law_calibration \
-  --submitted-jsonl benchmark_artifacts/official/llm_judge/law_calibration/openai_batch_requests_all_canonical_do_not_upload.jsonl \
-  --batch-output-jsonl benchmark_artifacts/official/llm_judge/law_calibration/merged_v1/<MERGED_BATCH_ID>_output.jsonl \
-  --batch-error-jsonl benchmark_artifacts/official/llm_judge/law_calibration/merged_v1/<MERGED_BATCH_ID>_errors.jsonl \
+  --run-dir benchmark_artifacts/official/llm_judge/law_final \
+  --submitted-jsonl benchmark_artifacts/official/llm_judge/law_final/openai_batch_requests_all_canonical_do_not_upload.jsonl \
+  --batch-output-jsonl benchmark_artifacts/official/llm_judge/law_final/merged_v1/<MERGED_BATCH_ID>_output.jsonl \
+  --batch-error-jsonl benchmark_artifacts/official/llm_judge/law_final/merged_v1/<MERGED_BATCH_ID>_errors.jsonl \
   --batch-id <MERGED_BATCH_ID> \
-  --output-dir benchmark_artifacts/official/llm_judge/law_calibration/parsed_v1
+  --output-dir benchmark_artifacts/official/llm_judge/law_final/parsed_v1
 ```
 
 Nếu merged run không có error JSONL, bỏ `--batch-error-jsonl`. Kiểm tra:
 
 ```bash
-sed -n '1,240p' benchmark_artifacts/official/llm_judge/law_calibration/parsed_v1/result_preview.md
-python -m json.tool benchmark_artifacts/official/llm_judge/law_calibration/parsed_v1/ingest_report.json
+sed -n '1,240p' benchmark_artifacts/official/llm_judge/law_final/parsed_v1/result_preview.md
+python -m json.tool benchmark_artifacts/official/llm_judge/law_final/parsed_v1/ingest_report.json
 ```
 
 ### 7.2. Repair nếu có failure
@@ -244,11 +239,11 @@ Chạy lại parser trên merged output sạch, thêm `--push-to-hub`:
 ```bash
 HF_TOKEN=... uv run --frozen python src/benchmark/score_llm_metrics.py \
   --mode full \
-  --run-dir benchmark_artifacts/official/llm_judge/law_calibration \
-  --submitted-jsonl benchmark_artifacts/official/llm_judge/law_calibration/openai_batch_requests_all_canonical_do_not_upload.jsonl \
-  --batch-output-jsonl benchmark_artifacts/official/llm_judge/law_calibration/merged_clean/<MERGED_BATCH_ID>_output.jsonl \
+  --run-dir benchmark_artifacts/official/llm_judge/law_final \
+  --submitted-jsonl benchmark_artifacts/official/llm_judge/law_final/openai_batch_requests_all_canonical_do_not_upload.jsonl \
+  --batch-output-jsonl benchmark_artifacts/official/llm_judge/law_final/merged_clean/<MERGED_BATCH_ID>_output.jsonl \
   --batch-id <MERGED_BATCH_ID> \
-  --output-dir benchmark_artifacts/official/llm_judge/law_calibration/parsed_official \
+  --output-dir benchmark_artifacts/official/llm_judge/law_final/parsed_official \
   --push-to-hub
 ```
 
@@ -260,9 +255,9 @@ Chỉ dùng strict policy cho figure luận văn:
 
 ```bash
 uv run --frozen python src/benchmark/eda_llm_metrics.py \
-  --parsed-dir benchmark_artifacts/official/llm_judge/law_calibration/parsed_official \
+  --parsed-dir benchmark_artifacts/official/llm_judge/law_final/parsed_official \
   --score-policy strict --formats png,pdf --dpi 300 \
-  --output-dir benchmark_artifacts/official/eda/llm/law_calibration
+  --output-dir benchmark_artifacts/official/eda/llm/law_final
 ```
 
 EDA từ full eligible run không có watermark test. `diagnostic` chỉ chạy thêm
@@ -277,5 +272,5 @@ khi cần điều tra parser/coverage, không dùng làm headline score.
 - `failed_judge_rows = 0`;
 - judge split đã replace và post-push audit PASS;
 - EDA strict có manifest, PNG/PDF và source revision;
-- calibration không được dùng như final headline result;
+- LLM judge official chỉ chạy final; calibration LLM được bỏ qua;
 - final không dùng để sửa prompt/rubric/parser sau khi mở.

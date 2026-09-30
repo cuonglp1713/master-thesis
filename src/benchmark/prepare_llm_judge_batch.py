@@ -9,12 +9,12 @@ Test cohort LAW calibration::
       --mode test --domain law --subset calibration --test-size 24 \
       --num-shards 2
 
-Full LAW calibration (chỉ tạo file để upload thủ công)::
+Full LAW final (chỉ tạo file để upload thủ công)::
 
     HF_TOKEN=... uv run --frozen python src/benchmark/prepare_llm_judge_batch.py \
-      --mode full --domain law --subset calibration \
+      --mode full --domain law --subset final --allow-final \
       --prediction-revision <40-char-SHA> --model-scope all \
-      --judge-model gpt-4o-mini-2024-07-18 --num-shards 16
+      --judge-model gpt-4o-mini-2024-07-18 --num-shards 4
 """
 
 from __future__ import annotations
@@ -214,6 +214,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--max-completion-tokens phải > 0.")
     if args.num_shards <= 0:
         raise ValueError("--num-shards phải >= 1.")
+    if args.mode == "full" and args.subset == "final" and not 4 <= args.num_shards <= 12:
+        raise ValueError("Full final yêu cầu --num-shards trong khoảng 4..12.")
     local_files = [args.gold_file, args.rag_benchmark_file, args.prediction_file]
     if any(local_files) and not all(local_files):
         raise ValueError("Local test phải truyền đủ gold/rag/prediction file.")
@@ -716,11 +718,12 @@ def validate_batch_requests(
     identity_values: Sequence[str],
     expected_context_rows: int,
     expected_answer_rows: int,
+    num_shards: int = 1,
 ) -> dict[str, Any]:
+    if num_shards <= 0:
+        raise AssertionError("num_shards phải >= 1.")
     if len(requests) != len(manifest_rows):
         raise AssertionError("Request/manifest row count không khớp.")
-    if len(requests) > MAX_BATCH_REQUESTS:
-        raise AssertionError(f"Batch vượt {MAX_BATCH_REQUESTS:,} requests.")
     counts = Counter(row["request_type"] for row in manifest_rows)
     if counts != Counter({"context": expected_context_rows, "answer": expected_answer_rows}):
         raise AssertionError(
@@ -782,9 +785,26 @@ def validate_batch_requests(
         raise AssertionError(f"Batch phải dùng một endpoint/model: {endpoints}, {models}")
     if identity_leaks:
         raise AssertionError(f"Prompt lộ source model identity: {identity_leaks[:3]}")
-    if total_bytes > MAX_BATCH_BYTES:
+    planned_shards = split_requests_into_shards(requests, num_shards)
+    planned_request_counts = [len(shard) for shard in planned_shards]
+    planned_jsonl_bytes = [sum(item[2] for item in shard) for shard in planned_shards]
+    oversized_requests = [
+        index + 1
+        for index, count in enumerate(planned_request_counts)
+        if count > MAX_BATCH_REQUESTS
+    ]
+    oversized_bytes = [
+        index + 1
+        for index, size in enumerate(planned_jsonl_bytes)
+        if size > MAX_BATCH_BYTES
+    ]
+    if oversized_requests or oversized_bytes:
         raise AssertionError(
-            f"Batch vượt {MAX_BATCH_BYTES:,} bytes: {total_bytes:,}; cần shard."
+            "Upload shard vượt giới hạn OpenAI Batch; "
+            f"request_limit_shards={oversized_requests}, "
+            f"byte_limit_shards={oversized_bytes}, "
+            f"shard_requests={planned_request_counts}, "
+            f"shard_bytes={planned_jsonl_bytes}. Tăng --num-shards."
         )
     return {
         "status": "PASS",
@@ -794,6 +814,13 @@ def validate_batch_requests(
         "judge_models": sorted(models),
         "endpoints": sorted(endpoints),
         "estimated_jsonl_bytes": total_bytes,
+        "canonical_jsonl_uploadable": (
+            len(requests) <= MAX_BATCH_REQUESTS and total_bytes <= MAX_BATCH_BYTES
+        ),
+        "planned_upload_shards": num_shards,
+        "planned_shard_request_counts": planned_request_counts,
+        "planned_shard_jsonl_bytes": planned_jsonl_bytes,
+        "largest_planned_shard_bytes": max(planned_jsonl_bytes),
         "max_batch_requests": MAX_BATCH_REQUESTS,
         "max_batch_bytes": MAX_BATCH_BYTES,
         "model_identity_leaks": 0,
@@ -1157,6 +1184,7 @@ def main() -> None:
         source_audit["identity_values"],
         expected_context,
         expected_answer,
+        args.num_shards,
     )
     output_dir, run_manifest = write_artifacts(
         requests,

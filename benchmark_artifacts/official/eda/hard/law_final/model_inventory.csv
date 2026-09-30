@@ -1,0 +1,17 @@
+scenario_id,scenario_label,checkpoint_role,status,model_key,model_id,model_revision
+B0-BASE,B0 Base,base-model,available,b0_base:base,meta-llama/Llama-3.1-8B,d04e592bb4f6aa9cfee91e2e20afa771667e1d4b
+L0-QG,L0 Q+G,legacy-final,available,l0_qg:legacy,strongpear/Llama3.1-8B-QA_CoT-LAW-Instruct-r64,bb81bd3819400911bc830543dce80c1ae6320a22
+S1-P100-3DOCS,S1 P100-3D,best-eval-loss,available,s1_p100d3:best,strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64-best-eval-loss,0ea753804474fdc037d7a83c1d16864961de6b55
+S1-P100-3DOCS,S1 P100-3D,last-full-epoch,available,s1_p100d3:last,strongpear/Llama3.1-8B-Q_G_D1_D2_CoT_A-LAW-Instruct-r64-last-full-epoch,d3bb6ebefcf2d8dcf2be18b21dd3f7f15887f046
+S2-PMIX-P80-3DOCS,S2 P80-3D,best-eval-loss,available,s2_p80d3:best,strongpear/Llama3.1-8B-RAFT_PMIX_P80_3DOCS_CoT_A-LAW-Instruct-r64-best-eval-loss,00920ad2c282e5e4f793fa00df43f914fc795652
+S2-PMIX-P80-3DOCS,S2 P80-3D,last-full-epoch,available,s2_p80d3:last,strongpear/Llama3.1-8B-RAFT_PMIX_P80_3DOCS_CoT_A-LAW-Instruct-r64-last-full-epoch,800e6308ce4a24a78b35ab6114d6ab8937c3eb91
+S3-PMIX-P60-3DOCS,S3 P60-3D,best-eval-loss,available,s3_p60d3:best,strongpear/Llama3.1-8B-RAFT_PMIX_P60_3DOCS_CoT_A-LAW-Instruct-r64-best-eval-loss,fcdbe217aa30399e29e780959cbf34a733d3a2af
+S3-PMIX-P60-3DOCS,S3 P60-3D,last-full-epoch,available,s3_p60d3:last,strongpear/Llama3.1-8B-RAFT_PMIX_P60_3DOCS_CoT_A-LAW-Instruct-r64-last-full-epoch,883820ea7420b80b10b591a6e0abb3bc3510b6a1
+S4-PMIX-P40-3DOCS,S4 P40-3D,best-eval-loss,available,s4_p40d3:best,strongpear/Llama3.1-8B-RAFT_PMIX_P40_3DOCS_CoT_A-LAW-Instruct-r64-best-eval-loss,a93d9cd72993b87991b32fcdb4878453761a9464
+S4-PMIX-P40-3DOCS,S4 P40-3D,last-full-epoch,available,s4_p40d3:last,strongpear/Llama3.1-8B-RAFT_PMIX_P40_3DOCS_CoT_A-LAW-Instruct-r64-last-full-epoch,51f45362bceed621ae02cf76fe7a11422a53cc57
+S5-P100-5DOCS,S5 P100-5D,best-eval-loss,available,s5_p100d5:best,strongpear/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-LAW-Instruct-r64-best-eval-loss,45c46740f848f34aca5671c1ca509a212b187bc1
+S5-P100-5DOCS,S5 P100-5D,last-full-epoch,available,s5_p100d5:last,strongpear/Llama3.1-8B-RAFT_P100_5DOCS_CoT_A-LAW-Instruct-r64-last-full-epoch,7fe12cd0178ee4dc7b7d8af3f2a74f07c5cf1207
+S6-PMIX-P80-5DOCS,S6 P80-5D,best-eval-loss,available,s6_p80d5:best,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_CoT_A-LAW-Instruct-r64-best-eval-loss,0904d102097b9cc1b63a81bb01f85b93cbde5440
+S6-PMIX-P80-5DOCS,S6 P80-5D,last-full-epoch,available,s6_p80d5:last,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_CoT_A-LAW-Instruct-r64-last-full-epoch,200176bd52d8f449e6e20b9756c43e76d8d1812a
+S7-PMIX-P80-5DOCS-A,S7 P80-5D-A,best-eval-loss,available,s7_p80d5a:best,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_A-LAW-Instruct-r64-best-eval-loss,a0ed04bfd1bb9ca34a9f1da30a8078451cd69747
+S7-PMIX-P80-5DOCS-A,S7 P80-5D-A,last-full-epoch,available,s7_p80d5a:last,strongpear/Llama3.1-8B-RAFT_PMIX_P80_5DOCS_A-LAW-Instruct-r64-last-full-epoch,4e59114e987c324d014cefb9e8061704b4d20015
