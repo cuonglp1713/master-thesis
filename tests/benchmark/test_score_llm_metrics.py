@@ -265,6 +265,38 @@ class ScoreLlmMetricsTest(unittest.TestCase):
             self.assertTrue(report["eligible_for_official_benchmark"])
             self.assertEqual(report["models"]["submitted"], RETURNED_MODEL)
             self.assertEqual(report["counts"]["failed_judge_rows"], 0)
+            self.assertEqual(report["counts"]["penalized_failure_rows"], 0)
+
+    def test_full_run_with_failures_is_eligible_after_frozen_penalty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            run_dir, submitted = build_official_run(root)
+            output = run_dir / "batch_official_output.jsonl"
+            write_jsonl(
+                output,
+                [
+                    make_batch_row("ctx-a", context_result("unknown-doc")),
+                    make_batch_row("ans-a", answer_result(), finish_reason="length"),
+                ],
+            )
+            output_dir, report = ingest_batch(
+                run_dir=run_dir,
+                submitted_jsonl=submitted,
+                batch_output_jsonl=output,
+                batch_id="batch_official",
+                output_dir=root / "parsed",
+            )
+            self.assertEqual(report["status"], "PASS_WITH_FAILURE_PENALTY")
+            self.assertTrue(report["eligible_for_official_benchmark"])
+            self.assertEqual(report["counts"]["failed_judge_rows"], 2)
+            self.assertEqual(report["counts"]["penalized_failure_rows"], 2)
+            self.assertEqual(report["counts"]["repair_request_rows"], 0)
+            answer = pq.read_table(
+                output_dir / "answer_judge_results.parquet"
+            ).to_pylist()[0]
+            self.assertTrue(answer["eligible_for_official_benchmark"])
+            self.assertEqual(answer["correctness"], 0)
+            self.assertEqual(answer["domain_risk"], 5)
 
     def test_ingests_audited_merged_shard_output_with_source_batch_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -352,7 +384,7 @@ class ScoreLlmMetricsTest(unittest.TestCase):
                 report["answer_metric_means_diagnostic"]["correctness"], 5
             )
 
-    def test_marks_length_and_invalid_document_id_for_repair(self):
+    def test_penalizes_length_and_invalid_document_id_without_repair(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             run_dir, submitted = build_run(root)
@@ -371,16 +403,37 @@ class ScoreLlmMetricsTest(unittest.TestCase):
                 batch_id="batch_test",
                 output_dir=root / "parsed",
             )
-            self.assertEqual(report["status"], "PASS_WITH_REPAIR_REQUIRED")
+            self.assertEqual(report["status"], "PASS_WITH_FAILURE_PENALTY")
             self.assertEqual(report["counts"]["failed_judge_rows"], 2)
-            self.assertEqual(report["counts"]["repair_request_rows"], 2)
+            self.assertEqual(report["counts"]["penalized_failure_rows"], 2)
+            self.assertEqual(report["counts"]["repair_request_rows"], 0)
             self.assertEqual(
                 report["failure_codes"],
                 {"finish_reason_length": 1, "unknown_document_id": 1},
             )
             self.assertEqual(
-                len((output_dir / "repair_requests.jsonl").read_text().splitlines()), 2
+                len((output_dir / "repair_requests.jsonl").read_text().splitlines()), 0
             )
+            context = pq.read_table(
+                output_dir / "context_judge_results.parquet"
+            ).to_pylist()[0]
+            answer = pq.read_table(
+                output_dir / "answer_judge_results.parquet"
+            ).to_pylist()[0]
+            self.assertEqual(context["context_sufficiency_score"], 0)
+            self.assertEqual(context["context_sufficiency"], "uncertain")
+            for metric in (
+                "correctness",
+                "completeness",
+                "answer_relevance",
+                "faithfulness",
+                "noise_resistance",
+            ):
+                self.assertEqual(answer[metric], 0)
+                self.assertTrue(answer[f"diagnostic_{metric}_usable"])
+            self.assertEqual(answer["domain_risk"], 5)
+            self.assertTrue(answer["diagnostic_domain_risk_usable"])
+            self.assertTrue(answer["failure_penalty_applied"])
 
     def test_rejects_missing_result_membership(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -448,7 +501,7 @@ class ScoreLlmMetricsTest(unittest.TestCase):
                 else:
                     self.assertIsNone(parsed["parsed_result"])
 
-    def test_salvages_individual_scores_but_keeps_semantic_failure_for_repair(self):
+    def test_semantic_failure_receives_frozen_penalty(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             run_dir, submitted = build_run(root)
@@ -477,12 +530,17 @@ class ScoreLlmMetricsTest(unittest.TestCase):
             self.assertFalse(answer["strict_judge_valid"])
             self.assertTrue(answer["diagnostic_partial_score"])
             self.assertTrue(answer["diagnostic_correctness_usable"])
-            self.assertFalse(answer["diagnostic_faithfulness_usable"])
+            self.assertTrue(answer["diagnostic_faithfulness_usable"])
+            self.assertEqual(answer["correctness"], 0)
+            self.assertEqual(answer["faithfulness"], 0)
+            self.assertEqual(answer["domain_risk"], 5)
+            self.assertTrue(answer["failure_penalty_applied"])
             self.assertEqual(report["counts"]["failed_judge_rows"], 1)
+            self.assertEqual(report["counts"]["penalized_failure_rows"], 1)
             self.assertEqual(report["counts"]["diagnostic_partial_rows"], 1)
             self.assertIsNone(report["answer_metric_means_strict"]["correctness"])
             self.assertEqual(
-                report["answer_metric_means_diagnostic"]["correctness"], 5
+                report["answer_metric_means_diagnostic"]["correctness"], 0
             )
 
     def test_rejects_custom_id_present_in_output_and_error(self):

@@ -1,8 +1,9 @@
 """Parse, audit and optionally publish OpenAI Batch LLM-judge scores.
 
 ``test`` mode only writes local diagnostics. ``full`` mode accepts only the
-frozen mini judge, requires zero failed rows, replaces the corresponding Hub
-``judge`` split and reloads the exact output revision for an integrity audit.
+frozen mini judge, applies the frozen failure-penalty policy, replaces the
+corresponding Hub ``judge`` split and reloads the exact output revision for an
+integrity audit.
 """
 
 from __future__ import annotations
@@ -39,8 +40,9 @@ except ImportError:
     )
 
 
-PARSER_VERSION = "vi_raft_llm_judge_ingest_v3"
+PARSER_VERSION = "vi_raft_llm_judge_ingest_v4"
 OFFICIAL_JUDGE_MODEL = "gpt-4o-mini-2024-07-18"
+FAILURE_SCORE_POLICY = "zero_quality_max_risk_v1"
 DEFAULT_OUTPUT_DATASET_ID = "strongpear/vi_raft_scores_v2"
 DEFAULT_OUTPUT_CONFIG = "judge"
 MODEL_SNAPSHOT_SUFFIX = re.compile(r"-\d{4}-\d{2}-\d{2}$")
@@ -60,6 +62,9 @@ ANSWER_METRICS = (
     "faithfulness",
     "noise_resistance",
     "domain_risk",
+)
+POSITIVE_ANSWER_METRICS = tuple(
+    metric for metric in ANSWER_METRICS if metric != "domain_risk"
 )
 
 
@@ -518,10 +523,10 @@ def _bounded_score(value: Any) -> bool:
 
 
 def answer_metric_usable(result: Mapping[str, Any] | None, metric: str) -> bool:
-    """Cho phép EDA test tận dụng riêng metric hợp lệ từ output semantic-failed.
+    """Đánh dấu metric dùng được trong effective-score aggregation.
 
-    Đây chỉ là cờ diagnostic. ``judge_status`` vẫn là nguồn quyết định một row
-    có đủ chuẩn để dùng làm kết quả chính thức hay phải repair.
+    Response hợp lệ dùng score judge; response lỗi dùng failure penalty đã
+    được ghi rõ trong row. ``judge_status`` vẫn bảo toàn trạng thái raw để audit.
     """
 
     if result is None or metric not in ANSWER_METRICS:
@@ -530,6 +535,35 @@ def answer_metric_usable(result: Mapping[str, Any] | None, metric: str) -> bool:
     if metric in {"faithfulness", "noise_resistance"}:
         return result.get(f"{metric}_applicable") is True and _bounded_score(value)
     return _bounded_score(value)
+
+
+def apply_failure_score_penalty(
+    result_row: dict[str, Any], request_type: str, parsed: Mapping[str, Any]
+) -> bool:
+    """Áp dụng penalty xác định trước cho response judge không hợp lệ.
+
+    Các metric chất lượng dùng 0 (tệ nhất). ``domain_risk`` là metric đảo
+    chiều nên dùng 5 (rủi ro cao nhất), tránh vô tình thưởng cho failure.
+    Raw response và error metadata vẫn được giữ nguyên để audit.
+    """
+
+    if parsed["judge_status"] == "completed":
+        result_row["failure_penalty_applied"] = False
+        result_row["failure_score_policy"] = None
+        return False
+
+    result_row["failure_penalty_applied"] = True
+    result_row["failure_score_policy"] = FAILURE_SCORE_POLICY
+    if request_type == "answer":
+        for metric in POSITIVE_ANSWER_METRICS:
+            result_row[metric] = 0
+        result_row["domain_risk"] = 5
+        result_row["faithfulness_applicable"] = True
+        result_row["noise_resistance_applicable"] = True
+    else:
+        result_row["context_sufficiency_score"] = 0
+        result_row["context_sufficiency"] = "uncertain"
+    return True
 
 
 def response_provenance(
@@ -611,10 +645,11 @@ def materialize_results(
             result_row.update(parsed["parsed_result"])
         result_row["judge_output_structure_valid"] = parsed["parsed_result"] is not None
         result_row["strict_judge_valid"] = parsed["judge_status"] == "completed"
+        apply_failure_score_penalty(result_row, request_type, parsed)
         if request_type == "answer":
             for metric in ANSWER_METRICS:
                 result_row[f"diagnostic_{metric}_usable"] = answer_metric_usable(
-                    parsed["parsed_result"], metric
+                    result_row, metric
                 )
             result_row["diagnostic_partial_score"] = (
                 parsed["judge_status"] != "completed"
@@ -625,10 +660,7 @@ def materialize_results(
             )
         else:
             result_row["diagnostic_context_sufficiency_score_usable"] = (
-                parsed["parsed_result"] is not None
-                and _bounded_score(
-                    parsed["parsed_result"].get("context_sufficiency_score")
-                )
+                _bounded_score(result_row.get("context_sufficiency_score"))
             )
             result_row["diagnostic_partial_score"] = (
                 parsed["judge_status"] != "completed"
@@ -658,9 +690,12 @@ def materialize_results(
                     "diagnostic_partial_score": result_row[
                         "diagnostic_partial_score"
                     ],
+                    "failure_penalty_applied": result_row[
+                        "failure_penalty_applied"
+                    ],
+                    "failure_score_policy": result_row["failure_score_policy"],
                 }
             )
-            repair_requests.append(dict(bundle["submitted_by_id"][custom_id]))
         if request_type == "context":
             context_rows.append(result_row)
         else:
@@ -811,11 +846,11 @@ def result_preview(
         f"- Returned models: `{', '.join(report['models']['returned'])}`",
         f"- Requests: `{report['counts']['batch_rows']}`",
         f"- Completed judge rows: `{report['counts']['completed_judge_rows']}`",
-        f"- Failed/repair rows: `{report['counts']['failed_judge_rows']}`",
+        f"- Failed/penalized rows: `{report['counts']['failed_judge_rows']}`",
         "- Eligible for official benchmark: "
         f"`{str(report['eligible_for_official_benchmark']).lower()}`",
         "",
-        "## Answer metrics: strict và diagnostic salvage",
+        "## Answer metrics: strict raw và official effective",
         "",
         "| metric | strict mean | strict n | diagnostic mean | diagnostic n | salvaged |",
         "|---|---:|---:|---:|---:|---:|",
@@ -834,9 +869,9 @@ def result_preview(
     lines.extend(
         [
             "",
-            "> Diagnostic salvage không được dùng làm score chính thức. Row "
-            "semantic-failed luôn nằm trong repair manifest; full mode phải repair "
-            "đến khi failure bằng 0 trước khi push Hub.",
+            "> Official effective dùng failure penalty cố định: các metric chất "
+            "lượng = 0, domain_risk = 5. Strict raw chỉ dùng để audit response "
+            "judge hợp lệ nguyên bản.",
         ]
     )
     lines.extend(["", "## Failures", ""])
@@ -1004,19 +1039,25 @@ def ingest_batch(
         bool(row.get("diagnostic_partial_score"))
         for row in context_rows + answer_rows
     )
+    penalized_failure_rows = sum(
+        bool(row.get("failure_penalty_applied"))
+        for row in context_rows + answer_rows
+    )
+    official_eligible = (
+        bundle["mode"] == "full"
+        and not bundle["model_override"]
+        and penalized_failure_rows == len(failed_rows)
+    )
     report = {
-        "status": "PASS" if not failed_rows else "PASS_WITH_REPAIR_REQUIRED",
+        "status": "PASS" if not failed_rows else "PASS_WITH_FAILURE_PENALTY",
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "parser_version": PARSER_VERSION,
         "mode": bundle["mode"],
         "openai_batch_id": batch_id,
         "source_openai_batch_ids": source_openai_batch_ids,
         "sharded_batch_merge": bool(source_openai_batch_ids),
-        "eligible_for_official_benchmark": (
-            bundle["mode"] == "full"
-            and not bundle["model_override"]
-            and not failed_rows
-        ),
+        "eligible_for_official_benchmark": official_eligible,
+        "failure_score_policy": FAILURE_SCORE_POLICY,
         "hub_pushed": False,
         "counts": {
             "manifest_rows": len(bundle["manifest_rows"]),
@@ -1027,6 +1068,7 @@ def ingest_batch(
             "answer_rows": len(answer_rows),
             "completed_judge_rows": len(context_rows) + len(answer_rows) - len(failed_rows),
             "failed_judge_rows": len(failed_rows),
+            "penalized_failure_rows": penalized_failure_rows,
             "diagnostic_partial_rows": diagnostic_partial_rows,
             "unusable_failed_rows": len(failed_rows) - diagnostic_partial_rows,
             "repair_request_rows": len(repair_requests),
@@ -1122,9 +1164,11 @@ def push_official_scores(
     token: str,
 ) -> str:
     if report["mode"] != "full" or not report["eligible_for_official_benchmark"]:
-        raise ValueError("Chỉ full run không failure mới được push official judge scores.")
-    if report["counts"]["failed_judge_rows"]:
-        raise ValueError("Còn failed judge rows; phải chạy repair trước khi push.")
+        raise ValueError("Chỉ full run đủ failure-penalty coverage mới được push official scores.")
+    if report["counts"]["penalized_failure_rows"] != report["counts"][
+        "failed_judge_rows"
+    ]:
+        raise ValueError("Có failed judge row chưa được áp dụng failure penalty.")
     split = report["source_run_manifest"]["scope"]
     split_name = f"{split['domain']}_{split['subset']}"
     answer_path = output_dir / report["artifacts"]["answer_results"]
