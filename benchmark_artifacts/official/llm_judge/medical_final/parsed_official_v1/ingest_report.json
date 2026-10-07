@@ -1,0 +1,583 @@
+{
+  "answer_metric_means_diagnostic": {
+    "answer_relevance": 4.47359375,
+    "completeness": 3.7947265625,
+    "correctness": 3.875234375,
+    "domain_risk": 1.3539453125,
+    "faithfulness": 4.3271789622864345,
+    "noise_resistance": 4.584442169907882
+  },
+  "answer_metric_means_strict": {
+    "answer_relevance": 4.524494310998736,
+    "completeness": 3.8379029709228822,
+    "correctness": 3.919326801517067,
+    "domain_risk": 1.3124604930467763,
+    "faithfulness": 4.376801783865573,
+    "noise_resistance": 4.6370152106394835
+  },
+  "answer_metric_summary": [
+    {
+      "diagnostic_mean": 3.875234375,
+      "diagnostic_n": 25600,
+      "excluded_or_na_n": 0,
+      "metric": "correctness",
+      "rows_total": 25600,
+      "salvaged_n": 288,
+      "strict_mean": 3.919326801517067,
+      "strict_n": 25312
+    },
+    {
+      "diagnostic_mean": 3.7947265625,
+      "diagnostic_n": 25600,
+      "excluded_or_na_n": 0,
+      "metric": "completeness",
+      "rows_total": 25600,
+      "salvaged_n": 288,
+      "strict_mean": 3.8379029709228822,
+      "strict_n": 25312
+    },
+    {
+      "diagnostic_mean": 4.47359375,
+      "diagnostic_n": 25600,
+      "excluded_or_na_n": 0,
+      "metric": "answer_relevance",
+      "rows_total": 25600,
+      "salvaged_n": 288,
+      "strict_mean": 4.524494310998736,
+      "strict_n": 25312
+    },
+    {
+      "diagnostic_mean": 4.3271789622864345,
+      "diagnostic_n": 25402,
+      "excluded_or_na_n": 198,
+      "metric": "faithfulness",
+      "rows_total": 25600,
+      "salvaged_n": 288,
+      "strict_mean": 4.376801783865573,
+      "strict_n": 25114
+    },
+    {
+      "diagnostic_mean": 4.584442169907882,
+      "diagnostic_n": 25402,
+      "excluded_or_na_n": 198,
+      "metric": "noise_resistance",
+      "rows_total": 25600,
+      "salvaged_n": 288,
+      "strict_mean": 4.6370152106394835,
+      "strict_n": 25114
+    },
+    {
+      "diagnostic_mean": 1.3539453125,
+      "diagnostic_n": 25600,
+      "excluded_or_na_n": 0,
+      "metric": "domain_risk",
+      "rows_total": 25600,
+      "salvaged_n": 288,
+      "strict_mean": 1.3124604930467763,
+      "strict_n": 25312
+    }
+  ],
+  "artifacts": {
+    "answer_metric_summary": "answer_metric_summary.parquet",
+    "answer_results": "answer_judge_results.parquet",
+    "context_metric_summary": "context_metric_summary.parquet",
+    "context_results": "context_judge_results.parquet",
+    "failed_requests": "failed_requests.parquet",
+    "ingest_report": "ingest_report.json",
+    "model_metric_summary": "model_metric_summary.parquet",
+    "repair_requests": "repair_requests.jsonl",
+    "result_preview": "result_preview.md"
+  },
+  "batch_merge_manifest": {
+    "artifacts": {
+      "merged_error_jsonl": null,
+      "merged_error_jsonl_sha256": null,
+      "merged_output_jsonl": "batch_mergedac468d55bf395db76e841ff9_output.jsonl",
+      "merged_output_jsonl_sha256": "1ebf53573a26cf622bdf9faa2f92b95baad57d188f73db9e9714fdae0ec72149",
+      "merged_row_provenance": "merged_row_provenance.parquet",
+      "merged_row_provenance_sha256": "696b83e572bdbc81bbb22f8c1c3a9ca1c1450168aa518e332ec79614033dddcb"
+    },
+    "counts": {
+      "expected_rows": 27200,
+      "merged_error_rows": 0,
+      "merged_output_rows": 27200,
+      "unique_custom_ids": 27200
+    },
+    "created_at_utc": "2026-10-04T11:13:13.430664+00:00",
+    "logical_batch_id": "batch_mergedac468d55bf395db76e841ff9",
+    "merge_version": "vi_raft_openai_batch_output_merge_v1",
+    "merged_membership_sha256": "871b4653110ad3a266131691c04e87f5bf023ce5d9009f0f1cc5de0ed4d33096",
+    "num_shards": 12,
+    "request_order_sha256": "871b4653110ad3a266131691c04e87f5bf023ce5d9009f0f1cc5de0ed4d33096",
+    "run_dir": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final",
+    "run_id": "27bc9ee50f373b68ba8ec27ccf30784e778d2d3ea8ef0857dbc96acff0df7dd8",
+    "source_files": [
+      {
+        "batch_shard_index": 1,
+        "batch_shard_indices": [
+          1
+        ],
+        "custom_ids_sha256": "42acff3494497d442c2eb580942ee8d91d529e8139e24641abadb2ea802fdd17",
+        "result_kind": "output",
+        "row_count": 2267,
+        "source_batch_id": "batch_6abcf2ea5e0c8190bc147ca527865bab",
+        "source_filename": "batch_6abcf2ea5e0c8190bc147ca527865bab_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abcf2ea5e0c8190bc147ca527865bab_output.jsonl",
+        "source_sha256": "b0ba093cec06bf2c50db6aac7217d2ce49a813ee5d5887c8082cca96a16c67a9"
+      },
+      {
+        "batch_shard_index": 2,
+        "batch_shard_indices": [
+          2
+        ],
+        "custom_ids_sha256": "84d0565b9161db6d32b0e41ade9c4bdec2f65def2c6e1e2ee594c43f0b49a7d5",
+        "result_kind": "output",
+        "row_count": 2266,
+        "source_batch_id": "batch_6abd08c5d93881909f6e8ccce09ca72a",
+        "source_filename": "batch_6abd08c5d93881909f6e8ccce09ca72a_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abd08c5d93881909f6e8ccce09ca72a_output.jsonl",
+        "source_sha256": "ea06e01ab24bed41d56098cab0a7b73d359558eb1dac2479569782b38c400bf3"
+      },
+      {
+        "batch_shard_index": 3,
+        "batch_shard_indices": [
+          3
+        ],
+        "custom_ids_sha256": "d738fa63c0d8889d3206f5f3601662a96db3bdd228132cd2ac731e27dc45e1a8",
+        "result_kind": "output",
+        "row_count": 2266,
+        "source_batch_id": "batch_6abdbcb8f3f0819094bbf961a6001904",
+        "source_filename": "batch_6abdbcb8f3f0819094bbf961a6001904_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abdbcb8f3f0819094bbf961a6001904_output.jsonl",
+        "source_sha256": "37367f32ff96749c09e8f1ac7c7f3ca7f5d28f56cdc2a621ea2db34fe1951b4e"
+      },
+      {
+        "batch_shard_index": 4,
+        "batch_shard_indices": [
+          4
+        ],
+        "custom_ids_sha256": "a7f6a840ea3d2bf0d5c0226e6fb6dae4a6600cacd20655ba09f80aa3d489892b",
+        "result_kind": "output",
+        "row_count": 2267,
+        "source_batch_id": "batch_6abe06156738819090e41f507fd18736",
+        "source_filename": "batch_6abe06156738819090e41f507fd18736_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe06156738819090e41f507fd18736_output.jsonl",
+        "source_sha256": "f5ac00fae1f04f1595d5ff7f6c6287ae5dbb67fb94699fbe488f78e06fd3744f"
+      },
+      {
+        "batch_shard_index": 5,
+        "batch_shard_indices": [
+          5
+        ],
+        "custom_ids_sha256": "d7797b8d38e9c4c620f5b1f1f1feb0c51683ea3856a87fb7786b187ef9e54fb4",
+        "result_kind": "output",
+        "row_count": 2267,
+        "source_batch_id": "batch_6abe137038bc8190bd82a4b8ef4c03ba",
+        "source_filename": "batch_6abe137038bc8190bd82a4b8ef4c03ba_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe137038bc8190bd82a4b8ef4c03ba_output.jsonl",
+        "source_sha256": "439a9a76a42051e6312df2fa858e2eba6cdf1f32fa488e3c690b3c74adea65d4"
+      },
+      {
+        "batch_shard_index": 6,
+        "batch_shard_indices": [
+          6
+        ],
+        "custom_ids_sha256": "e060dd8e4aedfaecb6e824aeff027e743c76a79c633c72380e8178280e214b3b",
+        "result_kind": "output",
+        "row_count": 2266,
+        "source_batch_id": "batch_6abe1772d89c819088e6bd20047e3640",
+        "source_filename": "batch_6abe1772d89c819088e6bd20047e3640_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe1772d89c819088e6bd20047e3640_output.jsonl",
+        "source_sha256": "597cef12c63b3f750ec67e7679295813bb28d5826e0bb02677cc66973dc8933a"
+      },
+      {
+        "batch_shard_index": 7,
+        "batch_shard_indices": [
+          7
+        ],
+        "custom_ids_sha256": "4db483dd4bdde52cd242b7978b39a762176f030d2379d762f5ce1d24b8131598",
+        "result_kind": "output",
+        "row_count": 2267,
+        "source_batch_id": "batch_6abe1aa8dd908190bcbbad901cd8b553",
+        "source_filename": "batch_6abe1aa8dd908190bcbbad901cd8b553_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe1aa8dd908190bcbbad901cd8b553_output.jsonl",
+        "source_sha256": "604f7dfa703d9984957761aa63e39570d7acc6c4369619c969ef4d5a22b0d5f8"
+      },
+      {
+        "batch_shard_index": 8,
+        "batch_shard_indices": [
+          8
+        ],
+        "custom_ids_sha256": "dbe5fbf528a2f16cd18d8f7d0b006e50d416823ab73d676456645833ce76af7f",
+        "result_kind": "output",
+        "row_count": 2267,
+        "source_batch_id": "batch_6abe233e9c708190997a4bb07c374e16",
+        "source_filename": "batch_6abe233e9c708190997a4bb07c374e16_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe233e9c708190997a4bb07c374e16_output.jsonl",
+        "source_sha256": "12d62a450c90d71fb46e5e3653dbc9556cb4d3c7f5999fd6c250ce5f862d391b"
+      },
+      {
+        "batch_shard_index": 9,
+        "batch_shard_indices": [
+          9
+        ],
+        "custom_ids_sha256": "5d3ff119136774bf896a49e8b50691487edcce6c4551873817614ea0fbe30d1b",
+        "result_kind": "output",
+        "row_count": 2266,
+        "source_batch_id": "batch_6abe2a93990881908adf40bb17799c74",
+        "source_filename": "batch_6abe2a93990881908adf40bb17799c74_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe2a93990881908adf40bb17799c74_output.jsonl",
+        "source_sha256": "533a9fa5ca752cc6acde4b2a170311c8ee61b0e164a75631882a0a0e06d0f244"
+      },
+      {
+        "batch_shard_index": 10,
+        "batch_shard_indices": [
+          10
+        ],
+        "custom_ids_sha256": "f4d1d41a905d23eb6a8ece764635ace64cfe5e625feae0d8c6c3650bda644d37",
+        "result_kind": "output",
+        "row_count": 2267,
+        "source_batch_id": "batch_6abe2f72b9988190890a3ee5eb9ef70d",
+        "source_filename": "batch_6abe2f72b9988190890a3ee5eb9ef70d_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe2f72b9988190890a3ee5eb9ef70d_output.jsonl",
+        "source_sha256": "4d51290b6de787c30c0ac6dbec991b14d2e88dd94f41289b9e2d1a213cd4dc4c"
+      },
+      {
+        "batch_shard_index": 11,
+        "batch_shard_indices": [
+          11
+        ],
+        "custom_ids_sha256": "d9a62371034f4a9f6bdafccf2c179fabe375ddd12695e1aa604870132e72df60",
+        "result_kind": "output",
+        "row_count": 2267,
+        "source_batch_id": "batch_6abe684d52c081909e4e570a19304fd1",
+        "source_filename": "batch_6abe684d52c081909e4e570a19304fd1_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe684d52c081909e4e570a19304fd1_output.jsonl",
+        "source_sha256": "8107cf51790c311b8ceed39a1b93910f9cb650e126592222653eba4371f28d26"
+      },
+      {
+        "batch_shard_index": 12,
+        "batch_shard_indices": [
+          12
+        ],
+        "custom_ids_sha256": "bfd1cd0a69464e055608c8c834cb282cbfd7c94e8502b3b3ad2e8894ff0a9ab1",
+        "result_kind": "output",
+        "row_count": 2267,
+        "source_batch_id": "batch_6ac1065ff1e88190b934b34c9b021cfd",
+        "source_filename": "batch_6ac1065ff1e88190b934b34c9b021cfd_output.jsonl",
+        "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6ac1065ff1e88190b934b34c9b021cfd_output.jsonl",
+        "source_sha256": "ec4c8072bfa7e9821bae810837016540832a4e0e9b245bcc13168c4a4c62adfe"
+      }
+    ],
+    "source_openai_batch_ids": [
+      "batch_6abcf2ea5e0c8190bc147ca527865bab",
+      "batch_6abd08c5d93881909f6e8ccce09ca72a",
+      "batch_6abdbcb8f3f0819094bbf961a6001904",
+      "batch_6abe06156738819090e41f507fd18736",
+      "batch_6abe137038bc8190bd82a4b8ef4c03ba",
+      "batch_6abe1772d89c819088e6bd20047e3640",
+      "batch_6abe1aa8dd908190bcbbad901cd8b553",
+      "batch_6abe233e9c708190997a4bb07c374e16",
+      "batch_6abe2a93990881908adf40bb17799c74",
+      "batch_6abe2f72b9988190890a3ee5eb9ef70d",
+      "batch_6abe684d52c081909e4e570a19304fd1",
+      "batch_6ac1065ff1e88190b934b34c9b021cfd"
+    ],
+    "status": "PASS"
+  },
+  "context_metric_summary": [
+    {
+      "diagnostic_mean": 4.57375,
+      "diagnostic_n": 800,
+      "evaluation_view": "R3",
+      "excluded_or_na_n": 0,
+      "metric": "context_sufficiency_score",
+      "rows_total": 800,
+      "salvaged_n": 3,
+      "strict_mean": 4.590966122961104,
+      "strict_n": 797
+    },
+    {
+      "diagnostic_mean": 4.67,
+      "diagnostic_n": 800,
+      "evaluation_view": "R5",
+      "excluded_or_na_n": 0,
+      "metric": "context_sufficiency_score",
+      "rows_total": 800,
+      "salvaged_n": 3,
+      "strict_mean": 4.687578419071518,
+      "strict_n": 797
+    }
+  ],
+  "counts": {
+    "answer_rows": 25600,
+    "batch_rows": 27200,
+    "completed_judge_rows": 26906,
+    "context_rows": 1600,
+    "diagnostic_partial_rows": 294,
+    "error_rows": 0,
+    "failed_judge_rows": 294,
+    "manifest_rows": 27200,
+    "output_rows": 27200,
+    "penalized_failure_rows": 294,
+    "repair_request_rows": 0,
+    "unusable_failed_rows": 0
+  },
+  "created_at_utc": "2026-10-04T11:14:26.547093+00:00",
+  "eligible_for_official_benchmark": true,
+  "failure_codes": {
+    "finish_reason_length": 2,
+    "schema_validation_error": 276,
+    "unknown_document_id": 16
+  },
+  "failure_score_policy": "zero_quality_max_risk_v1",
+  "hashes": {
+    "batch_error_jsonl_sha256": null,
+    "batch_merge_manifest_sha256": "e08fe21486c91f3645418a2c9c7ffb0c7f9c425f4a670ef865d59221a5c681cd",
+    "batch_output_jsonl_sha256": "1ebf53573a26cf622bdf9faa2f92b95baad57d188f73db9e9714fdae0ec72149",
+    "submitted_jsonl_sha256": "2559eac7200370a60817b0ea502ee6e6b6d2539fed80b701ef9e2bd0c5838c37"
+  },
+  "hub_pushed": true,
+  "mode": "full",
+  "models": {
+    "official_manifest": "gpt-4o-mini-2024-07-18",
+    "returned": [
+      "gpt-4o-mini-2024-07-18"
+    ],
+    "submitted": "gpt-4o-mini-2024-07-18",
+    "test_override": false
+  },
+  "openai_batch_id": "batch_mergedac468d55bf395db76e841ff9",
+  "output_dataset": {
+    "config": "judge",
+    "dataset_id": "strongpear/vi_raft_scores_v2",
+    "revision": "3986b986cc2414472e6dfa0393107a567991a4b8"
+  },
+  "parser_version": "vi_raft_llm_judge_ingest_v4",
+  "sharded_batch_merge": true,
+  "source_openai_batch_ids": [
+    "batch_6abcf2ea5e0c8190bc147ca527865bab",
+    "batch_6abd08c5d93881909f6e8ccce09ca72a",
+    "batch_6abdbcb8f3f0819094bbf961a6001904",
+    "batch_6abe06156738819090e41f507fd18736",
+    "batch_6abe137038bc8190bd82a4b8ef4c03ba",
+    "batch_6abe1772d89c819088e6bd20047e3640",
+    "batch_6abe1aa8dd908190bcbbad901cd8b553",
+    "batch_6abe233e9c708190997a4bb07c374e16",
+    "batch_6abe2a93990881908adf40bb17799c74",
+    "batch_6abe2f72b9988190890a3ee5eb9ef70d",
+    "batch_6abe684d52c081909e4e570a19304fd1",
+    "batch_6ac1065ff1e88190b934b34c9b021cfd"
+  ],
+  "source_run_manifest": {
+    "artifacts": {
+      "batch_shard_manifest": "batch_shard_manifest.json",
+      "preflight_report": "preflight_report.json",
+      "prompt_preview": "prompt_preview.md",
+      "request_jsonl": "openai_batch_requests_all_canonical_do_not_upload.jsonl",
+      "request_jsonl_bytes": 705029049,
+      "request_jsonl_sha256": "2559eac7200370a60817b0ea502ee6e6b6d2539fed80b701ef9e2bd0c5838c37",
+      "request_manifest_parquet": "request_manifest.parquet",
+      "request_manifest_rows_sha256": "d1808f35b0a16e720b7613d15388e94a82131b6c0207d82fabc557f2234d2022",
+      "upload_jsonl_files": [
+        "openai_batch_requests_shard_001_of_012.jsonl",
+        "openai_batch_requests_shard_002_of_012.jsonl",
+        "openai_batch_requests_shard_003_of_012.jsonl",
+        "openai_batch_requests_shard_004_of_012.jsonl",
+        "openai_batch_requests_shard_005_of_012.jsonl",
+        "openai_batch_requests_shard_006_of_012.jsonl",
+        "openai_batch_requests_shard_007_of_012.jsonl",
+        "openai_batch_requests_shard_008_of_012.jsonl",
+        "openai_batch_requests_shard_009_of_012.jsonl",
+        "openai_batch_requests_shard_010_of_012.jsonl",
+        "openai_batch_requests_shard_011_of_012.jsonl",
+        "openai_batch_requests_shard_012_of_012.jsonl"
+      ]
+    },
+    "batch_protocol_version": "vi_raft_openai_batch_judge_v2",
+    "cohort": {
+      "benchmark_rows": 800,
+      "membership_sha256": "3759108d8553b94b2ab1c624904ed7427d3036ceb552a790b5afe3098c93910f",
+      "retrieval_strata": {
+        "exact_gold_hit_r3": 574,
+        "exact_gold_hit_r5_only": 44,
+        "exact_gold_miss_r5": 182
+      },
+      "version": null
+    },
+    "created_at_utc": "2026-09-30T05:00:45.766378+00:00",
+    "mode": "full",
+    "openai_batch_contract": {
+      "api_called_by_builder": false,
+      "completion_window": "24h",
+      "endpoint": "/v1/chat/completions",
+      "max_completion_tokens": 1200,
+      "model": "gpt-4o-mini-2024-07-18",
+      "store": false,
+      "temperature": 0,
+      "transport": "manual_platform_upload_download"
+    },
+    "preflight": {
+      "api_key_like_strings": 0,
+      "canonical_jsonl_uploadable": false,
+      "endpoints": [
+        "/v1/chat/completions"
+      ],
+      "estimated_jsonl_bytes": 705029049,
+      "judge_models": [
+        "gpt-4o-mini-2024-07-18"
+      ],
+      "largest_planned_shard_bytes": 58755822,
+      "max_batch_bytes": 200000000,
+      "max_batch_requests": 50000,
+      "model_identity_leaks": 0,
+      "num_shards": 12,
+      "planned_shard_jsonl_bytes": [
+        58755822,
+        58745839,
+        58745905,
+        58755720,
+        58755670,
+        58745857,
+        58755766,
+        58755456,
+        58745913,
+        58755691,
+        58755693,
+        58755717
+      ],
+      "planned_shard_request_counts": [
+        2267,
+        2266,
+        2266,
+        2267,
+        2267,
+        2266,
+        2267,
+        2267,
+        2266,
+        2267,
+        2267,
+        2267
+      ],
+      "planned_upload_shards": 12,
+      "request_rows": 27200,
+      "request_type_counts": {
+        "answer": 25600,
+        "context": 1600
+      },
+      "shard_jsonl_bytes": [
+        58755822,
+        58745839,
+        58745905,
+        58755720,
+        58755670,
+        58745857,
+        58755766,
+        58755456,
+        58745913,
+        58755691,
+        58755693,
+        58755717
+      ],
+      "shard_request_counts": [
+        2267,
+        2266,
+        2266,
+        2267,
+        2267,
+        2266,
+        2267,
+        2267,
+        2266,
+        2267,
+        2267,
+        2267
+      ],
+      "status": "PASS",
+      "strict_schema_validation": "PASS",
+      "unique_custom_ids": 27200
+    },
+    "prompts": {
+      "answer": {
+        "path": "src/benchmark/prompts/judge_answer_quality_vi_v1.md",
+        "sha256": "b32bb7f3ffe02df9aed310b26f3d0163a0951e8d3906782fbad501dae36241ec",
+        "version": "judge_answer_quality_vi_v1"
+      },
+      "context": {
+        "path": "src/benchmark/prompts/judge_context_sufficiency_vi_v1.md",
+        "sha256": "288af4218dcfc00767be028b83602af49ae652e6b856ecb84b04f4c6f7b0b0ac",
+        "version": "judge_context_sufficiency_vi_v1"
+      }
+    },
+    "run_id": "27bc9ee50f373b68ba8ec27ccf30784e778d2d3ea8ef0857dbc96acff0df7dd8",
+    "schemas": {
+      "answer": {
+        "sha256": "4e6a68c4abdc8ed6b3bc0049ecabdbaf3d7cbf5408a6faabfab6f38c2eb44321",
+        "version": "vi_raft_answer_quality_v1"
+      },
+      "context": {
+        "sha256": "13ee3c9e673f36a52cc1039102fbe7ac91cc5450023630b2fec083b95c460e90",
+        "version": "vi_raft_context_sufficiency_v1"
+      }
+    },
+    "scope": {
+      "domain": "medical",
+      "evaluation_views": [
+        "R3",
+        "R5"
+      ],
+      "layer": "A_end_to_end_rag",
+      "model_scope": "all",
+      "subset": "final"
+    },
+    "source_audit": {
+      "evaluation_views": [
+        "R3",
+        "R5"
+      ],
+      "gold_rows": 800,
+      "model_count": 16,
+      "model_keys": [
+        "b0_base:base",
+        "l0_qg:legacy",
+        "s1_p100d3:best",
+        "s1_p100d3:last",
+        "s2_p80d3:best",
+        "s2_p80d3:last",
+        "s3_p60d3:best",
+        "s3_p60d3:last",
+        "s4_p40d3:best",
+        "s4_p40d3:last",
+        "s5_p100d5:best",
+        "s5_p100d5:last",
+        "s6_p80d5:best",
+        "s6_p80d5:last",
+        "s7_p80d5a:best",
+        "s7_p80d5a:last"
+      ],
+      "prediction_rows_in_scope": 25600,
+      "rag_rows": 800
+    },
+    "sources": {
+      "gold": {
+        "dataset_id": "strongpear/vi_raft_golden_benchmark_v1",
+        "revision": "8037679f6333fd7478e6ede0de95eb235b2634b1"
+      },
+      "predictions": {
+        "dataset_id": "strongpear/vi_raft_predictions_v2",
+        "revision": "cae9572435ec2d4208bfc4c4223d0352d2a87e60"
+      },
+      "rag_benchmark": {
+        "dataset_id": "strongpear/vi_raft_rag_benchmark_v2",
+        "revision": "e4455cc49dd63eee4bcee335805ef6c9affca80b"
+      }
+    }
+  },
+  "status": "PASS_WITH_FAILURE_PENALTY",
+  "tokens": {
+    "completion": 9057360,
+    "prompt": 158117541,
+    "total": 167174901
+  }
+}

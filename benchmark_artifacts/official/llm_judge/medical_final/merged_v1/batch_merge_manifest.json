@@ -1,0 +1,197 @@
+{
+  "artifacts": {
+    "merged_error_jsonl": null,
+    "merged_error_jsonl_sha256": null,
+    "merged_output_jsonl": "batch_mergedac468d55bf395db76e841ff9_output.jsonl",
+    "merged_output_jsonl_sha256": "1ebf53573a26cf622bdf9faa2f92b95baad57d188f73db9e9714fdae0ec72149",
+    "merged_row_provenance": "merged_row_provenance.parquet",
+    "merged_row_provenance_sha256": "696b83e572bdbc81bbb22f8c1c3a9ca1c1450168aa518e332ec79614033dddcb"
+  },
+  "counts": {
+    "expected_rows": 27200,
+    "merged_error_rows": 0,
+    "merged_output_rows": 27200,
+    "unique_custom_ids": 27200
+  },
+  "created_at_utc": "2026-10-04T11:13:13.430664+00:00",
+  "logical_batch_id": "batch_mergedac468d55bf395db76e841ff9",
+  "merge_version": "vi_raft_openai_batch_output_merge_v1",
+  "merged_membership_sha256": "871b4653110ad3a266131691c04e87f5bf023ce5d9009f0f1cc5de0ed4d33096",
+  "num_shards": 12,
+  "request_order_sha256": "871b4653110ad3a266131691c04e87f5bf023ce5d9009f0f1cc5de0ed4d33096",
+  "run_dir": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final",
+  "run_id": "27bc9ee50f373b68ba8ec27ccf30784e778d2d3ea8ef0857dbc96acff0df7dd8",
+  "source_files": [
+    {
+      "batch_shard_index": 1,
+      "batch_shard_indices": [
+        1
+      ],
+      "custom_ids_sha256": "42acff3494497d442c2eb580942ee8d91d529e8139e24641abadb2ea802fdd17",
+      "result_kind": "output",
+      "row_count": 2267,
+      "source_batch_id": "batch_6abcf2ea5e0c8190bc147ca527865bab",
+      "source_filename": "batch_6abcf2ea5e0c8190bc147ca527865bab_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abcf2ea5e0c8190bc147ca527865bab_output.jsonl",
+      "source_sha256": "b0ba093cec06bf2c50db6aac7217d2ce49a813ee5d5887c8082cca96a16c67a9"
+    },
+    {
+      "batch_shard_index": 2,
+      "batch_shard_indices": [
+        2
+      ],
+      "custom_ids_sha256": "84d0565b9161db6d32b0e41ade9c4bdec2f65def2c6e1e2ee594c43f0b49a7d5",
+      "result_kind": "output",
+      "row_count": 2266,
+      "source_batch_id": "batch_6abd08c5d93881909f6e8ccce09ca72a",
+      "source_filename": "batch_6abd08c5d93881909f6e8ccce09ca72a_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abd08c5d93881909f6e8ccce09ca72a_output.jsonl",
+      "source_sha256": "ea06e01ab24bed41d56098cab0a7b73d359558eb1dac2479569782b38c400bf3"
+    },
+    {
+      "batch_shard_index": 3,
+      "batch_shard_indices": [
+        3
+      ],
+      "custom_ids_sha256": "d738fa63c0d8889d3206f5f3601662a96db3bdd228132cd2ac731e27dc45e1a8",
+      "result_kind": "output",
+      "row_count": 2266,
+      "source_batch_id": "batch_6abdbcb8f3f0819094bbf961a6001904",
+      "source_filename": "batch_6abdbcb8f3f0819094bbf961a6001904_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abdbcb8f3f0819094bbf961a6001904_output.jsonl",
+      "source_sha256": "37367f32ff96749c09e8f1ac7c7f3ca7f5d28f56cdc2a621ea2db34fe1951b4e"
+    },
+    {
+      "batch_shard_index": 4,
+      "batch_shard_indices": [
+        4
+      ],
+      "custom_ids_sha256": "a7f6a840ea3d2bf0d5c0226e6fb6dae4a6600cacd20655ba09f80aa3d489892b",
+      "result_kind": "output",
+      "row_count": 2267,
+      "source_batch_id": "batch_6abe06156738819090e41f507fd18736",
+      "source_filename": "batch_6abe06156738819090e41f507fd18736_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe06156738819090e41f507fd18736_output.jsonl",
+      "source_sha256": "f5ac00fae1f04f1595d5ff7f6c6287ae5dbb67fb94699fbe488f78e06fd3744f"
+    },
+    {
+      "batch_shard_index": 5,
+      "batch_shard_indices": [
+        5
+      ],
+      "custom_ids_sha256": "d7797b8d38e9c4c620f5b1f1f1feb0c51683ea3856a87fb7786b187ef9e54fb4",
+      "result_kind": "output",
+      "row_count": 2267,
+      "source_batch_id": "batch_6abe137038bc8190bd82a4b8ef4c03ba",
+      "source_filename": "batch_6abe137038bc8190bd82a4b8ef4c03ba_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe137038bc8190bd82a4b8ef4c03ba_output.jsonl",
+      "source_sha256": "439a9a76a42051e6312df2fa858e2eba6cdf1f32fa488e3c690b3c74adea65d4"
+    },
+    {
+      "batch_shard_index": 6,
+      "batch_shard_indices": [
+        6
+      ],
+      "custom_ids_sha256": "e060dd8e4aedfaecb6e824aeff027e743c76a79c633c72380e8178280e214b3b",
+      "result_kind": "output",
+      "row_count": 2266,
+      "source_batch_id": "batch_6abe1772d89c819088e6bd20047e3640",
+      "source_filename": "batch_6abe1772d89c819088e6bd20047e3640_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe1772d89c819088e6bd20047e3640_output.jsonl",
+      "source_sha256": "597cef12c63b3f750ec67e7679295813bb28d5826e0bb02677cc66973dc8933a"
+    },
+    {
+      "batch_shard_index": 7,
+      "batch_shard_indices": [
+        7
+      ],
+      "custom_ids_sha256": "4db483dd4bdde52cd242b7978b39a762176f030d2379d762f5ce1d24b8131598",
+      "result_kind": "output",
+      "row_count": 2267,
+      "source_batch_id": "batch_6abe1aa8dd908190bcbbad901cd8b553",
+      "source_filename": "batch_6abe1aa8dd908190bcbbad901cd8b553_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe1aa8dd908190bcbbad901cd8b553_output.jsonl",
+      "source_sha256": "604f7dfa703d9984957761aa63e39570d7acc6c4369619c969ef4d5a22b0d5f8"
+    },
+    {
+      "batch_shard_index": 8,
+      "batch_shard_indices": [
+        8
+      ],
+      "custom_ids_sha256": "dbe5fbf528a2f16cd18d8f7d0b006e50d416823ab73d676456645833ce76af7f",
+      "result_kind": "output",
+      "row_count": 2267,
+      "source_batch_id": "batch_6abe233e9c708190997a4bb07c374e16",
+      "source_filename": "batch_6abe233e9c708190997a4bb07c374e16_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe233e9c708190997a4bb07c374e16_output.jsonl",
+      "source_sha256": "12d62a450c90d71fb46e5e3653dbc9556cb4d3c7f5999fd6c250ce5f862d391b"
+    },
+    {
+      "batch_shard_index": 9,
+      "batch_shard_indices": [
+        9
+      ],
+      "custom_ids_sha256": "5d3ff119136774bf896a49e8b50691487edcce6c4551873817614ea0fbe30d1b",
+      "result_kind": "output",
+      "row_count": 2266,
+      "source_batch_id": "batch_6abe2a93990881908adf40bb17799c74",
+      "source_filename": "batch_6abe2a93990881908adf40bb17799c74_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe2a93990881908adf40bb17799c74_output.jsonl",
+      "source_sha256": "533a9fa5ca752cc6acde4b2a170311c8ee61b0e164a75631882a0a0e06d0f244"
+    },
+    {
+      "batch_shard_index": 10,
+      "batch_shard_indices": [
+        10
+      ],
+      "custom_ids_sha256": "f4d1d41a905d23eb6a8ece764635ace64cfe5e625feae0d8c6c3650bda644d37",
+      "result_kind": "output",
+      "row_count": 2267,
+      "source_batch_id": "batch_6abe2f72b9988190890a3ee5eb9ef70d",
+      "source_filename": "batch_6abe2f72b9988190890a3ee5eb9ef70d_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe2f72b9988190890a3ee5eb9ef70d_output.jsonl",
+      "source_sha256": "4d51290b6de787c30c0ac6dbec991b14d2e88dd94f41289b9e2d1a213cd4dc4c"
+    },
+    {
+      "batch_shard_index": 11,
+      "batch_shard_indices": [
+        11
+      ],
+      "custom_ids_sha256": "d9a62371034f4a9f6bdafccf2c179fabe375ddd12695e1aa604870132e72df60",
+      "result_kind": "output",
+      "row_count": 2267,
+      "source_batch_id": "batch_6abe684d52c081909e4e570a19304fd1",
+      "source_filename": "batch_6abe684d52c081909e4e570a19304fd1_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6abe684d52c081909e4e570a19304fd1_output.jsonl",
+      "source_sha256": "8107cf51790c311b8ceed39a1b93910f9cb650e126592222653eba4371f28d26"
+    },
+    {
+      "batch_shard_index": 12,
+      "batch_shard_indices": [
+        12
+      ],
+      "custom_ids_sha256": "bfd1cd0a69464e055608c8c834cb282cbfd7c94e8502b3b3ad2e8894ff0a9ab1",
+      "result_kind": "output",
+      "row_count": 2267,
+      "source_batch_id": "batch_6ac1065ff1e88190b934b34c9b021cfd",
+      "source_filename": "batch_6ac1065ff1e88190b934b34c9b021cfd_output.jsonl",
+      "source_path": "/home/cuonglp-ubuntu/workspace/thesis/thesis-working/benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_6ac1065ff1e88190b934b34c9b021cfd_output.jsonl",
+      "source_sha256": "ec4c8072bfa7e9821bae810837016540832a4e0e9b245bcc13168c4a4c62adfe"
+    }
+  ],
+  "source_openai_batch_ids": [
+    "batch_6abcf2ea5e0c8190bc147ca527865bab",
+    "batch_6abd08c5d93881909f6e8ccce09ca72a",
+    "batch_6abdbcb8f3f0819094bbf961a6001904",
+    "batch_6abe06156738819090e41f507fd18736",
+    "batch_6abe137038bc8190bd82a4b8ef4c03ba",
+    "batch_6abe1772d89c819088e6bd20047e3640",
+    "batch_6abe1aa8dd908190bcbbad901cd8b553",
+    "batch_6abe233e9c708190997a4bb07c374e16",
+    "batch_6abe2a93990881908adf40bb17799c74",
+    "batch_6abe2f72b9988190890a3ee5eb9ef70d",
+    "batch_6abe684d52c081909e4e570a19304fd1",
+    "batch_6ac1065ff1e88190b934b34c9b021cfd"
+  ],
+  "status": "PASS"
+}

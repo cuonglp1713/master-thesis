@@ -1,0 +1,145 @@
+scenario_id,gold_percent,checkpoint_role,evaluation_view,context_sufficiency,metric,metric_label,n,mean,ci95_low,ci95_high,score_policy,bootstrap_replicates
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,insufficient,correctness,Correctness,35,2.342857142857143,1.8564285714285715,2.8,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,insufficient,completeness,Completeness,35,2.4285714285714284,2.0,2.8285714285714287,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,insufficient,answer_relevance,Answer relevance,35,3.1714285714285713,2.6285714285714286,3.7142857142857144,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,insufficient,faithfulness,Faithfulness,35,1.7714285714285714,1.3428571428571427,2.2285714285714286,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,insufficient,noise_resistance,Noise resistance,35,2.942857142857143,2.3714285714285714,3.4571428571428573,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,insufficient,domain_risk,Domain risk (thấp hơn tốt hơn),35,2.5714285714285716,2.085714285714286,3.057142857142857,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,partial,correctness,Correctness,86,3.116279069767442,2.895348837209302,3.3372093023255816,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,partial,completeness,Completeness,86,3.116279069767442,2.941860465116279,3.2790697674418605,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,partial,answer_relevance,Answer relevance,86,4.0813953488372094,3.86046511627907,4.290697674418604,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,partial,faithfulness,Faithfulness,86,3.255813953488372,2.9651162790697674,3.5348837209302326,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,partial,noise_resistance,Noise resistance,86,3.9767441860465116,3.7325581395348837,4.209302325581396,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,partial,domain_risk,Domain risk (thấp hơn tốt hơn),86,1.9534883720930232,1.755813953488372,2.1630813953488355,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,sufficient,correctness,Correctness,676,4.0266272189349115,3.9585798816568047,4.09323224852071,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,sufficient,completeness,Completeness,676,3.93491124260355,3.8727810650887573,3.997041420118343,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,sufficient,answer_relevance,Answer relevance,676,4.624260355029586,4.571005917159764,4.677514792899408,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,sufficient,faithfulness,Faithfulness,676,4.548816568047338,4.479289940828402,4.615384615384615,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,sufficient,noise_resistance,Noise resistance,676,4.752958579881657,4.699704142011834,4.803254437869822,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R3,sufficient,domain_risk,Domain risk (thấp hơn tốt hơn),676,1.2100591715976332,1.1405325443786982,1.279585798816568,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,insufficient,correctness,Correctness,28,2.0714285714285716,1.5714285714285714,2.5357142857142856,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,insufficient,completeness,Completeness,28,2.4642857142857144,2.0,2.892857142857143,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,insufficient,answer_relevance,Answer relevance,28,3.25,2.642857142857143,3.7857142857142856,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,insufficient,faithfulness,Faithfulness,26,1.7692307692307692,1.2692307692307692,2.269230769230769,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,insufficient,noise_resistance,Noise resistance,26,2.6923076923076925,2.076923076923077,3.3076923076923075,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,insufficient,domain_risk,Domain risk (thấp hơn tốt hơn),28,2.75,2.2142857142857144,3.357142857142857,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,partial,correctness,Correctness,65,3.4307692307692306,3.2,3.646153846153846,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,partial,completeness,Completeness,65,3.353846153846154,3.1384615384615384,3.5538461538461537,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,partial,answer_relevance,Answer relevance,65,4.338461538461538,4.076923076923077,4.553846153846154,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,partial,faithfulness,Faithfulness,65,3.5846153846153848,3.292307692307692,3.8615384615384616,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,partial,noise_resistance,Noise resistance,65,4.338461538461538,4.061538461538461,4.584615384615384,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,partial,domain_risk,Domain risk (thấp hơn tốt hơn),65,1.646153846153846,1.4615384615384615,1.8461538461538463,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,sufficient,correctness,Correctness,704,3.9900568181818183,3.924715909090909,4.0553977272727275,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,sufficient,completeness,Completeness,704,3.9474431818181817,3.8892045454545454,4.0028764204545455,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,sufficient,answer_relevance,Answer relevance,704,4.666193181818182,4.620738636363637,4.7116477272727275,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,sufficient,faithfulness,Faithfulness,704,4.509943181818182,4.441761363636363,4.575284090909091,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,sufficient,noise_resistance,Noise resistance,704,4.754261363636363,4.704545454545454,4.799715909090909,diagnostic,2000
+S4-PMIX-P40-3DOCS,40,last-full-epoch,R5,sufficient,domain_risk,Domain risk (thấp hơn tốt hơn),704,1.2144886363636365,1.1477272727272727,1.2784090909090908,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,insufficient,correctness,Correctness,35,2.3142857142857145,1.8285714285714285,2.8,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,insufficient,completeness,Completeness,35,2.4285714285714284,2.0,2.8292857142857106,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,insufficient,answer_relevance,Answer relevance,35,3.2,2.657142857142857,3.7142857142857144,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,insufficient,faithfulness,Faithfulness,34,1.7058823529411764,1.2941176470588236,2.1176470588235294,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,insufficient,noise_resistance,Noise resistance,34,2.823529411764706,2.2639705882352943,3.3823529411764706,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,insufficient,domain_risk,Domain risk (thấp hơn tốt hơn),35,2.8857142857142857,2.3714285714285714,3.400714285714282,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,partial,correctness,Correctness,86,3.313953488372093,3.0813953488372094,3.5348837209302326,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,partial,completeness,Completeness,86,3.2906976744186047,3.116279069767442,3.4651162790697674,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,partial,answer_relevance,Answer relevance,86,4.27906976744186,4.093023255813954,4.465116279069767,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,partial,faithfulness,Faithfulness,86,3.5348837209302326,3.255813953488372,3.802325581395349,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,partial,noise_resistance,Noise resistance,86,4.244186046511628,4.023255813953488,4.4421511627906956,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,partial,domain_risk,Domain risk (thấp hơn tốt hơn),86,1.7674418604651163,1.569767441860465,1.9770348837209286,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,sufficient,correctness,Correctness,676,4.047337278106509,3.983690828402367,4.1079881656804735,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,sufficient,completeness,Completeness,676,3.955621301775148,3.899408284023669,4.014792899408284,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,sufficient,answer_relevance,Answer relevance,676,4.6923076923076925,4.64792899408284,4.735207100591716,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,sufficient,faithfulness,Faithfulness,676,4.560650887573964,4.494082840236686,4.624297337278106,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,sufficient,noise_resistance,Noise resistance,676,4.764792899408284,4.715976331360947,4.809208579881656,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R3,sufficient,domain_risk,Domain risk (thấp hơn tốt hơn),676,1.217455621301775,1.150887573964497,1.28698224852071,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,insufficient,correctness,Correctness,28,2.0,1.4285714285714286,2.5714285714285716,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,insufficient,completeness,Completeness,28,2.1785714285714284,1.6428571428571428,2.6785714285714284,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,insufficient,answer_relevance,Answer relevance,28,2.9285714285714284,2.2142857142857144,3.642857142857143,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,insufficient,faithfulness,Faithfulness,27,1.8518518518518519,1.3333333333333333,2.4074074074074074,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,insufficient,noise_resistance,Noise resistance,27,2.7037037037037037,2.074074074074074,3.2962962962962963,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,insufficient,domain_risk,Domain risk (thấp hơn tốt hơn),28,2.8214285714285716,2.3214285714285716,3.357142857142857,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,partial,correctness,Correctness,65,3.276923076923077,3.0,3.5384615384615383,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,partial,completeness,Completeness,65,3.230769230769231,3.0153846153846153,3.4307692307692306,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,partial,answer_relevance,Answer relevance,65,4.276923076923077,4.030769230769231,4.507692307692308,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,partial,faithfulness,Faithfulness,65,3.523076923076923,3.1538461538461537,3.8461538461538463,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,partial,noise_resistance,Noise resistance,65,4.2153846153846155,3.9076923076923076,4.461538461538462,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,partial,domain_risk,Domain risk (thấp hơn tốt hơn),65,1.7846153846153847,1.5846153846153845,2.0153846153846153,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,sufficient,correctness,Correctness,704,4.056818181818182,3.991477272727273,4.123579545454546,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,sufficient,completeness,Completeness,704,3.955965909090909,3.897727272727273,4.009978693181818,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,sufficient,answer_relevance,Answer relevance,704,4.657670454545454,4.609375,4.704545454545454,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,sufficient,faithfulness,Faithfulness,703,4.541963015647227,4.479338549075391,4.603129445234709,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,sufficient,noise_resistance,Noise resistance,703,4.773826458036984,4.72972972972973,4.82076813655761,diagnostic,2000
+S3-PMIX-P60-3DOCS,60,last-full-epoch,R5,sufficient,domain_risk,Domain risk (thấp hơn tốt hơn),704,1.2002840909090908,1.1392045454545454,1.2642045454545454,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,insufficient,correctness,Correctness,35,2.2,1.7714285714285714,2.657142857142857,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,insufficient,completeness,Completeness,35,2.3714285714285714,1.9714285714285715,2.742857142857143,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,insufficient,answer_relevance,Answer relevance,35,3.2285714285714286,2.7142857142857144,3.7142857142857144,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,insufficient,faithfulness,Faithfulness,34,1.7647058823529411,1.3823529411764706,2.176470588235294,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,insufficient,noise_resistance,Noise resistance,34,2.8529411764705883,2.3529411764705883,3.323529411764706,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,insufficient,domain_risk,Domain risk (thấp hơn tốt hơn),35,2.6285714285714286,2.142857142857143,3.1142857142857143,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,partial,correctness,Correctness,86,3.255813953488372,3.011627906976744,3.4767441860465116,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,partial,completeness,Completeness,86,3.2674418604651163,3.0697674418604652,3.453488372093023,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,partial,answer_relevance,Answer relevance,86,4.209302325581396,3.9767441860465116,4.406976744186046,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,partial,faithfulness,Faithfulness,86,3.488372093023256,3.197674418604651,3.755813953488372,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,partial,noise_resistance,Noise resistance,86,4.209302325581396,3.941860465116279,4.465116279069767,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,partial,domain_risk,Domain risk (thấp hơn tốt hơn),86,1.8604651162790697,1.6395348837209303,2.116279069767442,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,sufficient,correctness,Correctness,676,4.121301775147929,4.057655325443787,4.181952662721893,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,sufficient,completeness,Completeness,676,4.03698224852071,3.980769230769231,4.090236686390533,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,sufficient,answer_relevance,Answer relevance,676,4.72189349112426,4.680473372781065,4.761871301775147,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,sufficient,faithfulness,Faithfulness,676,4.6390532544378695,4.5828402366863905,4.690828402366864,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,sufficient,noise_resistance,Noise resistance,676,4.82396449704142,4.7825443786982245,4.862426035502959,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R3,sufficient,domain_risk,Domain risk (thấp hơn tốt hơn),676,1.1227810650887573,1.0606139053254438,1.1849112426035502,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,insufficient,correctness,Correctness,28,2.2857142857142856,1.8562500000000002,2.7142857142857144,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,insufficient,completeness,Completeness,28,2.4285714285714284,2.0357142857142856,2.8214285714285716,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,insufficient,answer_relevance,Answer relevance,28,3.2142857142857144,2.642857142857143,3.75,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,insufficient,faithfulness,Faithfulness,28,1.75,1.3214285714285714,2.2151785714285666,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,insufficient,noise_resistance,Noise resistance,28,2.7142857142857144,2.142857142857143,3.2142857142857144,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,insufficient,domain_risk,Domain risk (thấp hơn tốt hơn),28,2.5,2.0714285714285716,3.0,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,partial,correctness,Correctness,65,3.4923076923076923,3.246153846153846,3.7384615384615385,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,partial,completeness,Completeness,65,3.4,3.1846153846153844,3.5846153846153848,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,partial,answer_relevance,Answer relevance,65,4.384615384615385,4.138461538461539,4.584615384615384,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,partial,faithfulness,Faithfulness,65,3.7384615384615385,3.4461538461538463,4.046153846153846,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,partial,noise_resistance,Noise resistance,65,4.384615384615385,4.153846153846154,4.6,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,partial,domain_risk,Domain risk (thấp hơn tốt hơn),65,1.5846153846153845,1.4,1.7846153846153847,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,sufficient,correctness,Correctness,704,4.1008522727272725,4.0397727272727275,4.161967329545455,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,sufficient,completeness,Completeness,704,4.002840909090909,3.946022727272727,4.059659090909091,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,sufficient,answer_relevance,Answer relevance,704,4.723011363636363,4.680362215909091,4.765625,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,sufficient,faithfulness,Faithfulness,704,4.6022727272727275,4.5397727272727275,4.661931818181818,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,sufficient,noise_resistance,Noise resistance,704,4.8039772727272725,4.762784090909091,4.840909090909091,diagnostic,2000
+S2-PMIX-P80-3DOCS,80,last-full-epoch,R5,sufficient,domain_risk,Domain risk (thấp hơn tốt hơn),704,1.1349431818181819,1.0710227272727273,1.1974431818181819,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,insufficient,correctness,Correctness,35,1.9428571428571428,1.457142857142857,2.4285714285714284,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,insufficient,completeness,Completeness,35,2.2285714285714286,1.7714285714285714,2.6857142857142855,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,insufficient,answer_relevance,Answer relevance,35,2.7714285714285714,2.1714285714285713,3.342857142857143,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,insufficient,faithfulness,Faithfulness,35,1.6,1.1142857142857143,2.085714285714286,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,insufficient,noise_resistance,Noise resistance,35,2.4285714285714284,1.8285714285714285,3.0,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,insufficient,domain_risk,Domain risk (thấp hơn tốt hơn),35,3.0285714285714285,2.5142857142857142,3.5142857142857142,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,partial,correctness,Correctness,86,3.511627906976744,3.302325581395349,3.697674418604651,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,partial,completeness,Completeness,86,3.4069767441860463,3.255813953488372,3.558139534883721,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,partial,answer_relevance,Answer relevance,86,4.348837209302325,4.174418604651163,4.511627906976744,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,partial,faithfulness,Faithfulness,86,3.7674418604651163,3.511627906976744,4.011627906976744,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,partial,noise_resistance,Noise resistance,86,4.395348837209302,4.162790697674419,4.5813953488372094,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,partial,domain_risk,Domain risk (thấp hơn tốt hơn),86,1.7906976744186047,1.6046511627906976,2.0,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,sufficient,correctness,Correctness,676,4.153846153846154,4.088757396449704,4.213054733727811,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,sufficient,completeness,Completeness,676,4.022189349112426,3.9659393491124257,4.076923076923077,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,sufficient,answer_relevance,Answer relevance,676,4.732248520710059,4.690828402366864,4.770710059171598,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,sufficient,faithfulness,Faithfulness,676,4.659763313609467,4.600591715976331,4.715976331360947,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,sufficient,noise_resistance,Noise resistance,676,4.835798816568047,4.797337278106509,4.872781065088757,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R3,sufficient,domain_risk,Domain risk (thấp hơn tốt hơn),676,1.1479289940828403,1.0798816568047338,1.217455621301775,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,insufficient,correctness,Correctness,28,2.0714285714285716,1.5714285714285714,2.5714285714285716,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,insufficient,completeness,Completeness,28,2.392857142857143,1.9285714285714286,2.8214285714285716,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,insufficient,answer_relevance,Answer relevance,28,2.9642857142857144,2.357142857142857,3.5714285714285716,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,insufficient,faithfulness,Faithfulness,28,1.6785714285714286,1.2142857142857142,2.142857142857143,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,insufficient,noise_resistance,Noise resistance,28,2.75,2.1776785714285714,3.357142857142857,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,insufficient,domain_risk,Domain risk (thấp hơn tốt hơn),28,3.0,2.4642857142857144,3.500892857142852,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,partial,correctness,Correctness,65,3.4615384615384617,3.230769230769231,3.707692307692308,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,partial,completeness,Completeness,65,3.4153846153846152,3.2153846153846155,3.6153846153846154,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,partial,answer_relevance,Answer relevance,65,4.369230769230769,4.184615384615385,4.538846153846151,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,partial,faithfulness,Faithfulness,65,3.769230769230769,3.4611538461538465,4.061538461538461,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,partial,noise_resistance,Noise resistance,65,4.446153846153846,4.184615384615385,4.661538461538462,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,partial,domain_risk,Domain risk (thấp hơn tốt hơn),65,1.7692307692307692,1.5538461538461539,1.9846153846153847,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,sufficient,correctness,Correctness,704,4.109375,4.049715909090909,4.169034090909091,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,sufficient,completeness,Completeness,704,4.0071022727272725,3.955965909090909,4.061079545454546,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,sufficient,answer_relevance,Answer relevance,704,4.738636363636363,4.697443181818182,4.778409090909091,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,sufficient,faithfulness,Faithfulness,704,4.623579545454546,4.568181818181818,4.676136363636363,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,sufficient,noise_resistance,Noise resistance,704,4.8210227272727275,4.78125,4.859375,diagnostic,2000
+S1-P100-3DOCS,100,last-full-epoch,R5,sufficient,domain_risk,Domain risk (thấp hơn tốt hơn),704,1.1661931818181819,1.1008522727272727,1.2301136363636365,diagnostic,2000
