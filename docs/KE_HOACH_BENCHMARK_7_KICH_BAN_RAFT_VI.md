@@ -1,11 +1,12 @@
 # Kế hoạch benchmark full-model RAFT tiếng Việt
 
-**Cập nhật:** 28/09/2026
+**Cập nhật:** 04/10/2026
 
 **Trạng thái training:** hoàn thành `L0 + S1–S7` cho LAW, MEDICAL và WIKI.
 
-**Trạng thái benchmark:** chuẩn bị chạy lại full-model từ prediction đến hard
-metrics và LLM-as-a-Judge.
+**Trạng thái benchmark:** final prediction/hard/LLM-as-a-Judge/EDA hoàn tất
+cho LAW, MEDICAL và WIKI. Phase hiện tại là viết report; MEDICAL vừa được
+merge/score/push/EDA từ 12 downloaded Batch outputs, không gửi thêm API.
 
 ## 1. Phạm vi đã khóa
 
@@ -41,10 +42,17 @@ Exact model IDs và Hub SHAs được khóa tại
 Phạm vi phân tích:
 
 - `last-full-epoch` là checkpoint chính của S1–S7;
-- `best-eval-loss` là sensitivity analysis;
+- warehouse giữ nguyên các exports để trace; report không có nhánh
+  checkpoint sensitivity, theo quyết định tác giả ngày 04/10;
 - B0/L0 là đối chứng;
 - S7 Answer-only so trực tiếp với S6 CoT+A; không diễn giải S7 như một model
   có chất lượng CoT.
+
+Inventory report chỉ có 9 readers/domain theo
+`../6abe1ea91f9ce31f96098050/tables/report-model-registry.csv`,
+tức 14.400 final answer rows/domain và 43.200 tổng. Filter trước tổng hợp;
+không lấy 16-export warehouse làm denominator. Current report progress
+ở `../REPORT_PROGRESS.md`, ưu tiên living doc này hơn handoff cũ.
 
 ## 3. Kho dữ liệu output
 
@@ -154,7 +162,7 @@ Lệnh chi tiết và expected row counts nằm trong
 - S1/S5 và S2/S6: train với 3 hay 5 documents ảnh hưởng ra sao khi test R3/R5?
 - S6/S7: CoT supervision có cải thiện correctness/faithfulness/noise
   resistance so với Answer-only không?
-- best-eval-loss và last-full-epoch có khác nhau đáng kể không?
+- dùng một reader cố định/scenario/domain, không chọn lại theo metric;
 - RAFT variants cải thiện bao nhiêu so với B0 và L0 ở từng domain?
 - lợi ích có phụ thuộc context đủ/thiếu golden evidence, R3/R5 và domain không?
 
@@ -170,8 +178,13 @@ paired theo cùng benchmark IDs; không kết luận chỉ từ chênh lệch me
 | RAG benchmark v2 R3/R5 | `FROZEN` |
 | Full prediction matrix | `DONE — 96.000 rows, coverage audit PASS` |
 | Hard scores full matrix | `DONE` |
-| LLM judge mini final | `LAW/WIKI DONE; MEDICAL pending user supplement` |
-| Official EDA v6 + paired ablation | `LAW/WIKI DONE; MEDICAL pending user supplement` |
+| LLM judge mini final | `LAW/MEDICAL/WIKI DONE; official failure policy unchanged` |
+| Official EDA v6 + paired ablation | `LAW/MEDICAL/WIKI DONE; selected-row audit PASS` |
 | Năm qualitative cases cho report | `FROZEN — xem PHAN_TICH_5_CASE_LLM_JUDGE_CHO_REPORT.md` |
 | Năm figure-level cases cho report | `FROZEN — xem README_5_HINH_BENCHMARK_CHO_REPORT.md` |
-| Final thesis report | `NEXT PHASE` |
+| Final thesis report | `IN PROGRESS — Chapters 1–6 authored, 7.1 updated with all domains` |
+
+MEDICAL completion record và exact commands ở
+`docs/README_BENCHMARK_FULL_MODELS.md`, mục 10. Latest judge snapshot:
+`strongpear/vi_raft_scores_v2@3986b986cc2414472e6dfa0393107a567991a4b8`.
+LAW/WIKI judge payloads không đổi; các source/prompt/policy pins giữ nguyên.

@@ -306,3 +306,60 @@ Năm figure-level case được khóa để viết chương kết quả nằm t�
 - EDA diagnostic/effective có manifest, PNG/PDF và source revision;
 - LLM judge official chỉ chạy final; calibration LLM được bỏ qua;
 - final không dùng để sửa prompt/rubric/parser sau khi mở.
+
+## 10. MEDICAL final đã hoàn tất — 04/10/2026
+
+Đã xử lý đủ 12 output tải về trong `medical_final/downloads`, không gửi thêm
+OpenAI request và không sửa prompt/rubric/parser/policy. Các lệnh dưới đây
+là **nhật ký lệnh đã chạy**, không cần chạy lại vào output directory hiện có.
+Các đường dẫn tương đối từ repo `thesis-working/`; `HF_TOKEN` lấy từ env.
+
+```bash
+uv run --frozen python src/benchmark/merge_llm_judge_batch_outputs.py \
+  --run-dir benchmark_artifacts/official/llm_judge/medical_final \
+  --batch-output-jsonl benchmark_artifacts/official/llm_judge/medical_final/downloads/batch_*_output.jsonl \
+  --output-dir benchmark_artifacts/official/llm_judge/medical_final/merged_v1
+
+uv run --frozen python src/benchmark/score_llm_metrics.py \
+  --mode full \
+  --run-dir benchmark_artifacts/official/llm_judge/medical_final \
+  --submitted-jsonl benchmark_artifacts/official/llm_judge/medical_final/openai_batch_requests_all_canonical_do_not_upload.jsonl \
+  --batch-output-jsonl benchmark_artifacts/official/llm_judge/medical_final/merged_v1/batch_mergedac468d55bf395db76e841ff9_output.jsonl \
+  --batch-id batch_mergedac468d55bf395db76e841ff9 \
+  --output-dir benchmark_artifacts/official/llm_judge/medical_final/parsed_official_v1 \
+  --push-to-hub
+
+uv run --frozen python src/benchmark/eda_llm_metrics.py \
+  --parsed-dir benchmark_artifacts/official/llm_judge/medical_final/parsed_official_v1 \
+  --score-policy diagnostic --bootstrap-replicates 2000 \
+  --formats png,pdf --dpi 300 \
+  --output-dir benchmark_artifacts/official/eda/llm/medical_final_v6
+```
+
+Kết quả/coverage:
+
+- Merge PASS: 27.200 unique `custom_id`, đủ 12 shards; không trùng/thiếu
+  request, canonical order và source batch IDs được giữ trong provenance.
+- Parser `PASS_WITH_FAILURE_PENALTY`: 25.600 answer + 1.600 context rows.
+  294 validation failures = 288 answer + 6 context; tất cả được giữ/penalize.
+  Không có HTTP error rows. Codes: 276 schema, 16 unknown document ID,
+  2 finish_reason length. `repair_requests.jsonl` rỗng theo policy hiện hành.
+- Post-push audit PASS:
+  `strongpear/vi_raft_scores_v2@3986b986cc2414472e6dfa0393107a567991a4b8`,
+  config `judge`, split `medical_final`. LAW/WIKI judge Parquets tại revision
+  mới có SHA-256 giống revision đã dùng trước đây, không bị replace.
+- EDA v6 PASS: **11 plots × PNG/PDF**, bảy CSVs và manifest/README
+  (31 artifact files). Raw plots có inventory warehouse, không tự coi là
+  report-selected plots.
+- Report inventory audit: 9 readers × 2 views × 800 final IDs = 14.400
+  answer rows; 187 failed answers (R3 105/R5 82), 1.600 context rows với
+  6 failures. Selected failures không phải tổng 294 của warehouse.
+  Audit JSON: `medical_final/parsed_official_v1/report_inventory_audit.json`.
+- MEDICAL sufficient R3/R5: 676/704; insufficient 35/28; partial 86/65;
+  uncertain 3/3. Sufficient dù exact G missing: 136/121, kiểm tra bằng join.
+- Cả ba domain đã có final hard + semantic results. Nhận xét cập nhật theo
+  năm figure families ở `docs/README_5_HINH_BENCHMARK_CHO_REPORT.md`.
+
+Thực thi dùng interpreter `.venv/bin/python` của lockfile hiện có; các lệnh
+`uv run --frozen python` ở trên gọi cùng environment. Không có GPU inference
+hoặc API chấm bổ sung trong bước xử lý này.

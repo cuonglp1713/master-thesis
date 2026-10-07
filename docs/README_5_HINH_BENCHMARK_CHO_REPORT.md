@@ -6,11 +6,14 @@ phần kết quả của luận văn. Đây không phải năm sample định t�
 
 ## 1. Phạm vi và quy ước đọc
 
-- Kết quả LLM-as-a-Judge hiện đã hoàn tất cho `LAW final` và `WIKI final`, mỗi
+- Kết quả LLM-as-a-Judge đã hoàn tất cho `LAW final`, `MEDICAL final` và
+  `WIKI final` (cập nhật 04/10/2026), mỗi
   domain có 800 benchmark IDs, hai view R3/R5 và 16 model/checkpoint.
-- `MEDICAL` sẽ được điền vào cùng bộ hình sau khi judge output hoàn tất. Vì vậy
-  claim liên-domain dưới đây đang được khóa theo LAW/WIKI và phải kiểm tra lại
-  với MEDICAL trước khi viết câu kết luận cuối cùng cho cả ba domain.
+- Report chỉ chọn **9 readers/domain** từ
+  `../6abe1ea91f9ce31f96098050/tables/report-model-registry.csv`:
+  B0/L0/S1–S7, mỗi scenario một reader cố định. Kho 16 exports vẫn giữ để
+  trace, không phải inventory report. Mỗi domain có 14.400 answer records
+  trong report và 1.600 context records dùng chung.
 - Judge: `gpt-4o-mini-2024-07-18`; điểm official dùng policy `diagnostic`, trong
   đó response judge lỗi đã nhận failure penalty cố định và không bị xóa.
 - Mọi delta đã được căn chiều lợi ích: số dương luôn ủng hộ biến thể đang xét;
@@ -18,7 +21,13 @@ phần kết quả của luận văn. Đây không phải năm sample định t�
 - Dấu `*` nghĩa là paired bootstrap CI 95% không cắt 0. Không dùng dấu `*` như
   một kiểm định giả thuyết độc lập hay tuyên bố quan hệ nhân quả tuyệt đối.
 - Headline dùng checkpoint `last-full-epoch`, trừ B0 (`base-model`) và L0
-  (`legacy-final`). Best-eval checkpoint chỉ dùng phân tích độ nhạy phụ.
+  (`legacy-final`). **Không đưa nhánh so sánh checkpoint vào luận văn**,
+  theo quyết định tác giả ngày 04/10. Hình raw có exports khác phải redraw
+  theo inventory trước khi chèn report; không copy nguyên hình CoT hai series.
+- MEDICAL EDA: `benchmark_artifacts/official/eda/llm/medical_final_v6/`.
+  Cùng các tên file/CSV với LAW/WIKI bên dưới. Hub scores sau khi thêm MEDICAL:
+  `strongpear/vi_raft_scores_v2@3986b986cc2414472e6dfa0393107a567991a4b8`,
+  config `judge`. Hai split LAW/WIKI được kiểm tra SHA-256 và không đổi.
 
 ## 2. Năm hình được chọn
 
@@ -52,7 +61,10 @@ Các mô hình đã fine-tune theo dữ liệu domain/RAFT có tốt hơn B0
 
 - LAW R3: S1–S7 tăng correctness khoảng `+1.66` đến `+1.87`; WIKI R3 tăng
   khoảng `+1.29` đến `+1.42` điểm so với B0.
-- Tất cả S1–S7 trên LAW/WIKI, cả R3 và R5, đều có delta dương và CI 95% không
+- MEDICAL R3: S1–S7 tăng correctness `+1.19125` đến `+1.32125`; R5 tăng
+  `+0.98000` đến `+1.09125`. Sáu metric × bảy scenarios × hai views
+  đều có benefit-aligned CI trên 0 (84 contrasts).
+- Tất cả S1–S7 trên cả ba domain, cả R3 và R5, đều có delta dương và CI 95% không
   cắt 0 trên sáu metric đã căn chiều.
 - Hard metrics đồng thuận mạnh: token-F1 tăng khoảng `+54.7` đến `+57.3` điểm
   phần trăm ở LAW và `+51.9` đến `+54.5` điểm phần trăm ở WIKI.
@@ -94,14 +106,19 @@ hay không?
 - WIKI R3 có tín hiệu cục bộ cho P80 khi context insufficient (`2.63`, n=38)
   hoặc partial (`3.36`, n=33), nhưng các nhóm này nhỏ; ở context sufficient
   (n=727), P100 vẫn cao nhất (`4.29`).
+- MEDICAL R3: insufficient chỉ có n=35; correctness P40=`2.343`,
+  P60=`2.314`, P80=`2.200`, P100=`1.943`. Ngược lại, partial (n=86)
+  và sufficient (n=676) có mean P100 cao nhất (`3.512`/`4.154`). Đây là
+  mean/stratum CIs, không phải paired proof rằng P40 robust hơn.
 - Không có một P thấp hơn nào thắng nhất quán giữa domain, view, context
   stratum và metric.
 
 ### Claim được phép viết
 
 > Việc chủ động bỏ golden context theo PMIX không tạo robustness phổ quát.
-> P100 là mặc định ổn định hơn; P80 chỉ cho lợi ích cục bộ ở một số nhóm context
-> thiếu của WIKI và cần được xem là hiệu ứng phụ thuộc domain.
+> P100 vẫn cạnh tranh ở overall/sufficient context, nhưng các nhóm thiếu
+> evidence có tín hiệu khác nhau ở MEDICAL/WIKI. Không có một P thắng mọi
+> domain/view/stratum; lựa chọn phải gắn với điều kiện evidence.
 
 ### Không được overclaim
 
@@ -132,12 +149,16 @@ mang lại lợi ích đủ rõ để bù chi phí train hay không?
 - P80: phần lớn CI cắt 0, tức chưa có gain nhất quán từ 5D.
 - WIKI chỉ xuất hiện vài suy giảm cục bộ, như completeness P100/R5 `-0.066`
   và domain risk P80/R3 `-0.071`; không có mẫu hình 5D thắng ổn định.
+- MEDICAL: correctness 5D−3D tại P100 là `-0.035` (R3) / `-0.00125`
+  (R5), tại P80 là `-0.020` / `-0.015`; cả bốn CI cắt 0. P80/R5
+  answer relevance giảm `-0.0575`, CI `[-0.10503125, -0.00875]`.
 
 ### Claim được phép viết
 
 > Với model 8B, retriever và ngân sách context của nghiên cứu này, tăng từ 3D
 > lên 5D lúc train không cải thiện nhất quán và đôi khi làm giảm chất lượng.
-> Cấu hình 3D là lựa chọn mặc định hiệu quả chi phí hơn.
+> Cấu hình 3D là lựa chọn khởi đầu gọn hơn trong các mức đã thử; chưa có
+> measurement để định lượng mức tiết kiệm chi phí/latency/VRAM.
 
 ### Không được overclaim
 
@@ -165,13 +186,18 @@ huấn luyện Answer hay không?
   completeness `+0.079`; các metric còn lại và R5 chủ yếu cắt 0.
 - WIKI R3: answer relevance giảm `-0.073` với CI 95% dưới 0; hầu hết metric
   còn lại không phân biệt rõ hai target.
+- MEDICAL: correctness CoT−A là `-0.015` ở R3 (CI `[-0.0725,0.04125]`)
+  và `+0.04625` ở R5 (CI `[-0.0125,0.1125]`). Không tái hiện gain
+  correctness của LAW. Tuy nhiên judged risk giảm ở R5: benefit delta
+  `+0.0775`, CI `[0.015,0.140]`; đây không phải clinical safety validation.
 - Tác động CoT nhỏ hơn rất nhiều so với gain fine-tuning so với B0 và đổi dấu
   theo domain.
 
 ### Claim được phép viết
 
 > CoT không tạo lợi ích phổ quát: nó hỗ trợ nhẹ cho câu trả lời pháp luật ở R3
-> nhưng không tái hiện trên WIKI. Quyết định dùng CoT nên phụ thuộc domain và
+> nhưng gain correctness không tái hiện trên MEDICAL/WIKI. MEDICAL có tín
+> hiệu giảm judged risk ở R5. Quyết định dùng CoT nên phụ thuộc domain và
 > yêu cầu giải thích, thay vì mặc định coi CoT luôn nâng accuracy.
 
 ### Không được overclaim
@@ -202,13 +228,20 @@ R5 có cải thiện chất lượng hay chỉ thêm nhiễu/chi phí?
   resistance (`-0.36`).
 - WIKI: R5 thường kém R3. S2 giảm có CI dưới 0 trên cả sáu metric; S3, S4, S6
   và S7 cũng có nhiều suy giảm đáng tin cậy.
-- Như vậy thêm hai document không chữa được model yếu và có thể đưa thêm nhiễu.
+- MEDICAL: B0 correctness tăng `+0.235`, CI `[0.09871875,0.3675]`;
+  **không được giữ claim R5 không giúp base ở mọi domain**. Các adapted
+  readers vẫn có correctness CI cắt 0. Một số secondary metrics tăng:
+  S2 relevance `+0.0475`, S4 completeness `+0.06875`/relevance `+0.08625`,
+  S6 benefit-aligned risk `+0.06375` (các CI trên 0).
+- Thêm hai document có thể đưa thêm nhiễu hoặc giúp một số metric tùy domain;
+  không thể suy chất lượng reader chỉ từ việc G hit rate tăng.
 
 ### Claim được phép viết
 
-> Trong pipeline hiện tại, R5 không cải thiện so với R3 và thường làm giảm
-> chất lượng ở WIKI. R3 là cấu hình inference mặc định hợp lý hơn vì vừa tiết
-> kiệm context/latency vừa không hy sinh chất lượng quan sát được.
+> Trong pipeline hiện tại, R5 không tạo gain correctness nhất quán cho
+> adapted readers và thường làm giảm chất lượng ở WIKI; MEDICAL có lợi ích
+> cục bộ trên các metric khác. R3 là cấu hình khởi đầu gọn, không phải mức
+> tối ưu hoặc đảm bảo không đánh đổi chất lượng ở mọi domain/metric.
 
 Kết hợp với Hình 3, nghiên cứu có thể đề xuất cấu hình gọn **train 3D + infer
 R3** làm mặc định thực dụng.
@@ -227,8 +260,9 @@ reader score. Claim phải gắn với retriever, corpus và model hiện tại.
 3. Tiếp tục ablation chi phí: train 5D không hơn 3D (Hình 3).
 4. Phân tích target: CoT chỉ có lợi theo domain, không phải quy luật chung
    (Hình 4).
-5. Kết thúc bằng deployment insight: R5 không hơn R3; chọn train 3D + infer R3
-   là cấu hình gọn và phù hợp nhất với bằng chứng hiện có (Hình 5).
+5. Kết thúc bằng deployment insight: R5 không tạo gain correctness nhất quán
+   cho adapted readers; chọn train 3D + infer R3
+   là cấu hình khởi đầu gọn; giữ rõ các lợi ích R5 cục bộ của MEDICAL (Hình 5).
 
 Narrative này vẫn tạo đóng góp ngay cả khi các biến thể RAFT gần nhau: kết quả
 dương là fine-tuning vượt base; kết quả âm/null giúp loại bỏ ba giả định tốn
@@ -237,12 +271,12 @@ hơn R3.
 
 ## 9. Checklist trước khi đưa vào bản luận văn cuối
 
-- [ ] Chạy LLM judge + EDA v6 cho MEDICAL và thêm panel/số liệu tương ứng.
-- [ ] Kiểm tra kết luận của cả năm case sau khi có MEDICAL; nếu domain này đảo
-  chiều, đổi wording từ “nhất quán liên-domain” thành “phụ thuộc domain”.
+- [x] MEDICAL merge → official score/Hub push → EDA v6 hoàn tất; số liệu
+  cho năm family đã audit. Panel trong report sẽ redraw khi viết 7.2–7.6.
+- [x] Rà lại cả năm case với MEDICAL; sửa R5/CoT/PMIX wording, không giữ
+  claim LAW/WIKI-only thành kết luận tuyệt đối cho ba domain.
 - [ ] Dùng PDF khi chèn vào báo cáo; PNG chỉ dùng preview.
 - [ ] Caption ghi rõ `n`, R3/R5, judge model, failure policy và CI method.
 - [ ] Với Hình 2, luôn nêu cỡ mẫu từng context stratum.
 - [ ] Giữ hard metrics làm bằng chứng bổ trợ, không thay semantic judge bằng
   một weighted overall score tự đặt.
-
